@@ -66,7 +66,7 @@ fn setup_thread_pool(args: &Args, roots: &[&Path]) -> Result<()> {
     }
 
     if args.threads_strategy == ThreadPoolStrategy::Default
-        && let Some(n) = network_fs_threads(roots)
+        && let Some(n) = network_fs_threads(roots, num_cpus::get().min(NETWORK_FS_THREADS))
     {
         configure_pool(ThreadPoolStrategy::Fixed, n)?;
         return Ok(());
@@ -93,13 +93,12 @@ fn setup_thread_pool(args: &Args, roots: &[&Path]) -> Result<()> {
     Ok(())
 }
 
-/// The capped thread count if any root is on a network or parallel
-/// filesystem, saying so on stderr; `None` for local filesystems.
-fn network_fs_threads(roots: &[&Path]) -> Option<usize> {
+/// `n` if any root is on a network or parallel filesystem, saying so on
+/// stderr; `None` for local filesystems.
+fn network_fs_threads(roots: &[&Path], n: usize) -> Option<usize> {
     let (root, fs) = roots
         .iter()
         .find_map(|r| network_fs_type(r).map(|fs| (r, fs)))?;
-    let n = num_cpus::get().min(NETWORK_FS_THREADS);
     eprintln!(
         "{} is on {}, a network filesystem: using {} threads to spare the \
          metadata servers (--threads N to override)",
@@ -119,7 +118,12 @@ fn run_rm(rm: RmArgs) -> Result<()> {
     let threads = match rm.threads {
         Some(0) => anyhow::bail!("--threads must be greater than 0"),
         Some(n) => n,
-        None => network_fs_threads(&roots).unwrap_or_else(num_cpus::get),
+        // Deletion on a network filesystem waits on metadata-server round
+        // trips, not the CPU, so it uses the full cap even on few cores: on
+        // Gadi /scratch (Lustre) with one visible core, 100k files took 20.2s
+        // with rm -rf, 10.9s at 2 threads, 4.6s at 8 and 4.5s at 16. Scanning
+        // keeps min(cores, cap), since it does per-entry CPU work.
+        None => network_fs_threads(&roots, NETWORK_FS_THREADS).unwrap_or_else(num_cpus::get),
     };
     // Built here rather than via setup_thread_pool: recursion is one level per
     // directory, so the workers need deeper stacks than a scan does.

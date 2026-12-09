@@ -458,8 +458,9 @@ rudu rm --yes --min-size 1GB --exclude keep /data/tmp  # large files, but never 
   The PATHs themselves are never removed in this mode.
 - `--exclude PATTERN` keeps matching entries and everything beneath them (same
   patterns as for scanning). `--list` prints each path to stdout; the summary
-  goes to stderr. `--threads N` as for scanning: all cores by default, 8 on
-  network filesystems.
+  goes to stderr. `--threads N` overrides the default: all cores on local
+  filesystems, and 8 on network filesystems *however few cores the job has*,
+  because deletion there waits on the metadata server rather than the CPU.
 
 Safety rails:
 

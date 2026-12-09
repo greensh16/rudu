@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.7.0] - 2026-12-09
 
 ### Features
 
@@ -22,9 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   redirect it; never crosses filesystems; `--exclude` protects entries and
   their ancestors. Access ages come from a fresh `lstat`, never the cache,
   since cached atimes over-state age.
+- Thread default on network filesystems is 8 regardless of core count
+  (scans use `min(cores, 8)`): deletes wait on the metadata server, not the
+  CPU. On Gadi `/scratch` with one visible core, 100k files: `rm -rf` 20.2s;
+  rudu 10.9s at 2 threads, 6.3s at 4, 4.6s at 8 (4.4×), 4.5s at 16.
 - Unfiltered real runs skip the per-file `stat`, which on Lustre costs an
   object-server round trip; they report counts but not bytes. About 1.8× faster
-  than `rm -rf` on 200k files on local APFS; parallel filesystems should gain more.
+  than `rm -rf` on 200k files on local APFS.
+
+### CI
+
+- The macOS test job now also runs clippy, so `#[cfg(not(target_os = "linux"))]`
+  code is linted, and the musl check is clippy on both x86_64 and aarch64 musl
+  (their `libc` stat types differ) rather than `cargo check` on x86_64 only.
+- The release job smoke-tests each runnable release binary: a scan, then
+  `rudu rm` must delete nothing without `--yes` and everything with it.
+- macOS jobs run on `macos-latest`: the pinned `macos-14` image was retired and
+  failed every run with "configuration not supported".
 
 ## [1.6.0] - 2026-10-04
 

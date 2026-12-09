@@ -269,7 +269,7 @@ pub struct RmArgs {
     #[arg(long)]
     pub list: bool,
 
-    /// Number of threads (default: all cores; 8 on network filesystems)
+    /// Number of threads (default: all cores; 8 on network filesystems, however few cores)
     #[arg(long, value_name = "N")]
     pub threads: Option<usize>,
 }

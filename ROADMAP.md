@@ -1,10 +1,10 @@
-# rudu Roadmap — v1.6.0 → v2.0.0
+# rudu Roadmap — v1.7.0 → v2.0.0
 
-Current release: **v1.6.0**
+Current release: **v1.7.0**
 
-Each minor version below represents a focused release theme. Patch releases (e.g. v1.6.x) will carry bug fixes and small improvements between minors. Breaking changes are reserved for v2.0.0.
+Each minor version below represents a focused release theme. Patch releases (e.g. v1.7.x) will carry bug fixes and small improvements between minors. Breaking changes are reserved for v2.0.0.
 
-Shipped work is summarised below; see `CHANGELOG.md` for details. Work that slipped from its planned release has been carried forward rather than deleted, so each theme below is shifted one minor version later than in the original plan.
+Shipped work is summarised below; see `CHANGELOG.md` for details. Work that slipped from its planned release has been carried forward rather than deleted, so each theme below is shifted later than in the original plan — two minor versions, after v1.7.0 shipped parallel deletion in place of its planned theme.
 
 ---
 
@@ -48,9 +48,18 @@ Every planned item shipped; see `CHANGELOG.md`.
 - **Property-based tests (`proptest`)** — `parse_size` and the display filters
 - **Performance regression tests in CI** — `perf` job on PRs compares release builds of the PR and its base (`scripts/perf_check.py`); JSON output measured within ±1% of CSV (target < 5%)
 
+### v1.7.0 — Parallel Deletion
+
+*Planned as "Modification-Time Filtering & Configuration"; shipped with a different headline feature. The planned theme moved, unchanged, to v1.8.0.*
+
+- **`rudu rm PATH...`** — parallel deletion: whole trees, or with `--older-than`/`--min-size`/`--max-size` only the matching files (`--remove-empty-dirs` to prune what is left empty). *(Not in the original plan.)*
+- **Dry run unless `--yes`**; refuses `/`, `.`, `..`, and overlapping paths; never follows symlinks (fd-relative `openat`/`unlinkat`, so a mid-run symlink swap cannot redirect it); never crosses filesystems; never uses the cache to select files
+- **On network filesystems, 8 threads regardless of core count** — deletes wait on the metadata server, not the CPU. Gadi `/scratch`, 100k files, one core: 4.6s vs 20.2s for `rm -rf` (4.4×)
+- CI lints both musl release targets and macOS-only code; the release job smoke-tests each runnable binary
+
 ---
 
-## v1.7.0 — Modification-Time Filtering & Configuration
+## v1.8.0 — Modification-Time Filtering & Configuration
 
 *Theme: give users control over when things were last changed, and a place to save their preferences.*
 
@@ -73,7 +82,7 @@ Every planned item shipped; see `CHANGELOG.md`.
 
 ---
 
-## v1.8.0 — Interactive TUI
+## v1.9.0 — Interactive TUI
 
 *Theme: explore large directory trees without running rudu repeatedly.*
 
@@ -88,7 +97,7 @@ Every planned item shipped; see `CHANGELOG.md`.
 
 ---
 
-## v1.9.0 — Analysis & Advanced Memory
+## v1.10.0 — Analysis & Advanced Memory
 
 *Theme: answer "what is taking up space and can I recover any of it?" without leaving rudu.*
 
@@ -104,7 +113,7 @@ Every planned item shipped; see `CHANGELOG.md`.
 
 ---
 
-## v1.10.0 — Network Filesystems & Watch Mode
+## v1.11.0 — Network Filesystems & Watch Mode
 
 *Theme: extend rudu to filesystems that are slow, remote, or changing.*
 
@@ -140,7 +149,7 @@ Every planned item shipped; see `CHANGELOG.md`.
 - Full documentation and examples for embedding rudu in other tools
 
 **Plugin API stabilisation**
-- The `rudu_plugin` trait from v1.10.0 is stabilised and semver-guaranteed from v2.0.0 onward
+- The `rudu_plugin` trait from v1.11.0 is stabilised and semver-guaranteed from v2.0.0 onward
 
 **Platform parity**
 - Windows promoted to first-class: RSS monitoring, block-size calculation, and owner lookup all implemented natively (no WSL requirement)
@@ -158,10 +167,11 @@ Every planned item shipped; see `CHANGELOG.md`.
 |---------|-----------------|
 | v1.5.0 | none (`chrono` was already a dependency) |
 | v1.6.0 | `proptest` (dev) — added |
-| v1.7.0 | `toml` |
-| v1.8.0 | `ratatui`, `crossterm` (feature-gated) |
-| v1.9.0 | `sha2`, `flate2` |
-| v1.10.0 | `notify` (watch mode) |
+| v1.7.0 | none — added |
+| v1.8.0 | `toml` |
+| v1.9.0 | `ratatui`, `crossterm` (feature-gated) |
+| v1.10.0 | `sha2`, `flate2` |
+| v1.11.0 | `notify` (watch mode) |
 | v2.0.0 | `rudu-lib` split; optional `aws-sdk-s3`, `google-cloud-storage` |
 
 ---
