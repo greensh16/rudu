@@ -106,6 +106,20 @@ fn print_header(args: &Args) {
     );
 }
 
+/// `--count-only`: one row per directory, its inode count in place of a size.
+fn render_counts(entries: &[FileEntry], root: &Path) -> Result<()> {
+    println!("       {:>12}  PATH", "INODES");
+    for entry in entries {
+        let display_path = entry.path.strip_prefix(root).unwrap_or(&entry.path);
+        println!(
+            "[DIR]  {:>12}  {}",
+            crate::progress::describe_count(entry.inodes.unwrap_or(0)),
+            display_path.display()
+        );
+    }
+    Ok(())
+}
+
 /// Renders file entries to terminal output.
 ///
 /// # Arguments
@@ -118,6 +132,9 @@ fn print_header(args: &Args) {
 /// # Returns
 /// * `Result<()>` - Ok if rendering succeeded, Err if there was an issue
 pub fn render(entries: &[FileEntry], args: &Args, root: &Path, now: u64) -> Result<()> {
+    if args.count_only {
+        return render_counts(entries, root);
+    }
     print_header(args);
 
     for entry in entries {

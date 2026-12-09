@@ -46,15 +46,18 @@ For every option, with examples, see the **[user guide](https://greensh16.github
 - **True disk usage** — `st_blocks × 512`, same as `du`
 - **Depth, size & exclusion filtering** — `--depth N`, `--min-size 10MB`, `--max-size 1GB`, `--exclude PATTERN`, opt-in `--auto-exclude`
 - **Flexible output** — terminal table, CSV, or JSON (`--format`, see the [JSON schema](https://greensh16.github.io/rudu/reference/json-schema.html))
-- **Owner & inode info** — `--show-owner`, `--show-inodes`
+- **Owner & inode info** — `--show-owner`, `--show-inodes`; `--count-only` counts inodes per directory without a `stat` per file, for chasing inode quotas
 - **Access-age reporting** — `--show-atime` shows how close data is to a scratch purge policy (NCI `/scratch`: 100 days); `--older-than`, `--purge-days`
 - **Modification-time filters** — `--modified-before` / `--modified-since` take ages (`7d`, `2w`, `3m`, `1y`) or dates (`2025-01-01`); a directory counts as modified when anything beneath it was
 - **Config file & presets** — persistent defaults and named presets in `~/.rudu.toml` (`rudu --init-config`), plus built-in `--preset hpc` / `--preset dev`
 - **HTML stocktake report** — `--report FILE --source PATH...` scans several data sources (e.g. NCI projects) and writes one self-contained page: storage, inodes, and access age per owner and per source, with an interactive chart and sortable table
 - **Parallel deletion** — `rudu rm PATH...` removes trees (or, with `--older-than`/`--modified-before`/`--min-size`/…, only matching files) across all cores; a dry run unless `--yes`, never follows symlinks, never leaves the filesystem
 - **Incremental caching** — skips unchanged subtrees on repeat scans; `--no-cache`, `--cache-ttl`
-- **Memory limiting** — `--memory-limit MB` for HPC/SLURM jobs; graceful degradation at 95 % of limit
-- **Keeps partial results** — Ctrl+C or a batch system's walltime `SIGTERM` still writes what was scanned, flagged partial; unreadable entries are counted and reported, and transient network-filesystem errors are retried
+- **Memory limiting** — `--memory-limit MB`, or `auto` to use 90 % of a Slurm/PBS job's cgroup limit; graceful degradation at 95 % of limit
+- **Comparing scans** — `rudu diff OLD.json NEW.json` (or `--compare OLD.json`) shows what grew, shrank, appeared or vanished, by path and by owner
+- **Duplicate files** — `rudu dupes PATH...` reads only files that share a size, and only their ends unless they still match; `--estimate` reads nothing
+- **Space by file type** — `--types`, and in every stocktake report
+- **Keeps partial results** — Ctrl+C or a batch system's walltime `SIGTERM` still writes what was scanned, flagged partial; unreadable entries are counted and reported, and transient network-filesystem errors are retried (`--retries`, `--retry-delay`)
 - **Performance profiling** — `--profile` prints per-phase timing
 
 ---
@@ -72,7 +75,7 @@ The **[rudu user guide](https://greensh16.github.io/rudu/)** covers installation
 | [Running on HPC systems](https://greensh16.github.io/rudu/guide/hpc.html) | Threads on Lustre, memory limits, PBS and Slurm jobs |
 | [CLI reference](https://greensh16.github.io/rudu/reference/cli.html) | Every flag, generated from `--help` |
 
-Man pages (`rudu.1`, `rudu-rm.1`) are attached to each release and live in [`man/`](man/). API docs for the library crate are on [docs.rs](https://docs.rs/rudu-hpc).
+Man pages (`rudu.1`, `rudu-rm.1`, `rudu-diff.1`, `rudu-dupes.1`) are attached to each release and live in [`man/`](man/). API docs for the library crate are on [docs.rs](https://docs.rs/rudu-hpc).
 
 ---
 

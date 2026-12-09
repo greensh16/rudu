@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         show_files: false,
         sort: SortKey::Size,
         cache_ttl: 24,
-        memory_limit: Some(100),
+        memory_limit: Some(rudu::cli::MemoryLimit::Mb(100)),
         ..Default::default()
     };
 

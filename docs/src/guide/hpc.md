@@ -49,6 +49,19 @@ everything else in the job:
 rudu /g/data/ab12 --memory-limit 3500 --threads 4 --output ab12.csv
 ```
 
+Or let rudu work it out: **`--memory-limit auto`** reads the job's memory
+limit from its cgroup and uses 90% of it. Slurm, and PBS with cgroups, enforce
+`--mem` / `-l mem` that way, as do containers. rudu prints the limit it chose:
+
+```text
+--memory-limit auto: 7372 MB, 90% of the 8 GiB cgroup limit (/sys/fs/cgroup/.../memory.max)
+```
+
+When there is no cgroup limit, `auto` applies none and says so. And when a
+job does have a limit but you gave no `--memory-limit`, rudu prints a one-line
+note: going over it gets rudu killed with no output at all, which
+`--memory-limit` turns into partial results.
+
 Memory use grows with the number of entries scanned, not their size. To size a
 job, run a smaller part of the tree with `--profile`, which reports peak memory,
 and scale up from there.
@@ -87,7 +100,7 @@ machine and open it in a browser.
 #SBATCH --mem=8G
 #SBATCH --time=04:00:00
 
-rudu /project/ab12 --threads "$SLURM_CPUS_PER_TASK" --memory-limit 7000 \
+rudu /project/ab12 --threads "$SLURM_CPUS_PER_TASK" --memory-limit auto \
     --format json --output ab12.json
 ```
 
@@ -106,16 +119,31 @@ from an interrupted scan, so the next run starts afresh.
 
 ## Transient errors on network filesystems
 
-An `lstat` on NFS or Lustre can fail transiently: a soft-mounted NFS server
-times out (`ETIMEDOUT`), or a file handle goes stale under a concurrent rename
-(`ESTALE`). rudu retries those, and `EINTR`/`EAGAIN`, up to three times, after
-50, 100 and 200 ms. Other errors, including `EIO`, fail at once, so a run of
-genuinely unreadable files costs no waiting.
+Reading an entry, or listing a directory, on NFS or Lustre can fail
+transiently: a soft-mounted NFS server times out (`ETIMEDOUT`), or a file
+handle goes stale under a concurrent rename (`ESTALE`). rudu retries those, and
+`EINTR`/`EAGAIN`, three times by default, after 50, 100 and 200 ms. Other
+errors, including `EIO`, fail at once, so a run of genuinely unreadable files
+costs no waiting.
+
+- `--retries N` sets the number of retries (0 to 10; 0 turns them off).
+- `--retry-delay MS` sets the first delay; each later one doubles.
+
+Both can go in [`~/.rudu.toml`](configuration.md) (`retries = 5`). A
+directory listing that is retried resumes where the failed attempt stopped, so
+nothing is counted twice.
 
 Entries that still can't be read are counted and reported (see
-[Partial results](output-formats.md#partial-results)); JSON output also
-counts the retries in `summary.errors.lstat_retries`. A directory that can't be
-listed is not retried.
+[Partial results](output-formats.md#partial-results)); JSON output also counts
+the retries in `summary.errors.lstat_retries` and
+`summary.errors.read_dir_retries`.
+
+## Inode quotas
+
+Many sites limit the number of files as well as their size; NCI's `/g/data`
+and `/scratch` do. To find where the inodes are, use
+[`--count-only`](inodes.md): it counts from directory listings alone, with no
+`stat` per file, which on Lustre is several times faster than a full scan.
 
 ## The `hpc` preset
 

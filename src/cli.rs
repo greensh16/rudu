@@ -53,9 +53,14 @@ pub struct Args {
     #[arg(long, value_enum, default_value_t = SortKey::Name)]
     pub sort: SortKey,
 
-    /// Show individual files at the target depth (default: true)
+    /// Show individual files at the target depth (default: true; deprecated,
+    /// use --no-files)
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     pub show_files: bool,
+
+    /// Hide individual files; list directories only (replaces --show-files false)
+    #[arg(long, conflicts_with = "show_files")]
+    pub no_files: bool,
 
     /// Exclude entries with matching names (e.g., '.git', 'node_modules')
     #[arg(long, value_name = "PATTERN", num_args = 1.., action = clap::ArgAction::Append)]
@@ -93,6 +98,24 @@ pub struct Args {
     #[arg(long, default_value_t = false)]
     pub show_inodes: bool,
 
+    /// Count inodes per directory without reading any file's metadata
+    ///
+    /// Lists directories only and reports, for each, how many inodes it and
+    /// everything beneath it use (as `du --inodes` does). No file is
+    /// `stat`ed, which on Lustre spares a round trip to the storage servers
+    /// per file, so it is much faster for chasing an inode quota. Sizes,
+    /// owners and times are not available; `--sort size` sorts by count.
+    /// Hard-linked files count once per link; the cache is not used.
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "show_owner", "show_atime", "show_mtime", "older_than",
+            "modified_before", "modified_since", "min_size", "max_size",
+            "report", "threads_strategy",
+        ]
+    )]
+    pub count_only: bool,
+
     /// Thread pool strategy for performance optimization (hidden experimental flag)
     #[arg(long = "threads-strategy", value_enum, default_value_t = ThreadPoolStrategy::Default, hide = true)]
     pub threads_strategy: ThreadPoolStrategy,
@@ -109,9 +132,26 @@ pub struct Args {
     #[arg(long, default_value_t = false)]
     pub profile: bool,
 
-    /// Set memory usage limit in megabytes (MB)
-    #[arg(long, value_name = "MB")]
-    pub memory_limit: Option<u64>,
+    /// Set memory usage limit in megabytes (MB), or `auto`
+    ///
+    /// `auto` uses 90% of the memory limit of the cgroup rudu runs in: the
+    /// job's memory request under Slurm or PBS, or a container's limit.
+    #[arg(long, value_name = "MB|auto", value_parser = parse_memory_limit)]
+    pub memory_limit: Option<MemoryLimit>,
+
+    /// Retries for a transient network-filesystem error (default: 3)
+    ///
+    /// Applies to reading an entry's metadata and to listing a directory, when
+    /// they fail with a timeout, a stale NFS handle, or an interrupted call.
+    /// Permission errors and missing files are never retried. 0 disables
+    /// retries.
+    #[arg(long, value_name = "N", default_value_t = crate::utils::DEFAULT_RETRIES,
+          value_parser = clap::value_parser!(u32).range(0..=10))]
+    pub retries: u32,
+
+    /// Delay before the first retry in milliseconds; each later one doubles
+    #[arg(long, value_name = "MS", default_value_t = crate::utils::DEFAULT_RETRY_DELAY_MS)]
+    pub retry_delay: u64,
 
     /// Show last access time (atime) and access age in days
     ///
@@ -153,6 +193,14 @@ pub struct Args {
     #[arg(long, value_name = "TIME", value_parser = crate::mtime::parse_time_spec)]
     pub modified_since: Option<crate::mtime::TimeSpec>,
 
+    /// Summarise space by file type (extension) after the listing
+    ///
+    /// The largest types and their share of the scanned bytes, on stderr (and
+    /// in `summary.types` with --format json). Judged by file name only: no
+    /// file is opened.
+    #[arg(long, conflicts_with = "count_only")]
+    pub types: bool,
+
     /// Hide entries smaller than SIZE (e.g. 10MB, 1.5GiB, 4096)
     ///
     /// A display filter only: hidden entries still count toward their parent
@@ -178,6 +226,14 @@ pub struct Args {
     /// do not apply. `--purge-days` sets the "not accessed" threshold.
     #[arg(long, value_name = "FILE", conflicts_with = "output")]
     pub report: Option<PathBuf>,
+
+    /// Compare this scan with an earlier JSON scan instead of listing it
+    ///
+    /// Prints what grew, shrank, appeared or vanished since OLD.json, in the
+    /// --format chosen (table by default), like `rudu diff`. Only the rows
+    /// this scan displays are compared, so match the earlier scan's --depth.
+    #[arg(long, value_name = "OLD.json", conflicts_with = "report")]
+    pub compare: Option<PathBuf>,
 
     /// Data sources for --report: directories to scan, as PATH or LABEL=PATH
     ///
@@ -264,6 +320,26 @@ impl Args {
     }
 }
 
+/// The value of `--memory-limit`.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum MemoryLimit {
+    /// A limit in MB (MiB: the monitor counts 1024 × 1024 bytes).
+    Mb(u64),
+    /// 90% of the cgroup memory limit, resolved at startup.
+    Auto,
+}
+
+fn parse_memory_limit(s: &str) -> Result<MemoryLimit, String> {
+    if s.eq_ignore_ascii_case("auto") {
+        return Ok(MemoryLimit::Auto);
+    }
+    match s.parse::<u64>() {
+        Ok(0) => Err("must be greater than 0".into()),
+        Ok(n) => Ok(MemoryLimit::Mb(n)),
+        Err(_) => Err("expected a number of MB, or `auto`".into()),
+    }
+}
+
 /// Subcommands. Scanning flags do not apply to them.
 #[derive(Subcommand, Debug, Clone)]
 pub enum Command {
@@ -278,6 +354,98 @@ pub enum Command {
     /// another filesystem. Access ages always come from a fresh lstat, never
     /// the scan cache.
     Rm(RmArgs),
+
+    /// Compare two JSON scans: what grew, shrank, appeared or vanished
+    ///
+    /// OLD and NEW are `rudu --format json` documents of the same tree, taken
+    /// at different times (from cron or a batch job, say). Paths are matched
+    /// relative to each scan's root, and only rows written to both can be
+    /// compared, so use the same --depth for both scans. Largest change
+    /// first. Scans taken with --count-only compare inode counts.
+    Diff(DiffArgs),
+
+    /// Find duplicate files: identical contents under different names
+    ///
+    /// Reads file contents, unlike every other rudu command, but as little as
+    /// it can: only files sharing a size with another are opened, then
+    /// compared on their first and last 4 KiB, and only files still matching
+    /// are hashed in full. --estimate reports the most that would be read,
+    /// without reading anything. Hard links are one file, not duplicates.
+    /// Reports only; it never deletes.
+    Dupes(DupesArgs),
+}
+
+/// Arguments of `rudu dupes`.
+#[derive(clap::Args, Debug, Clone)]
+pub struct DupesArgs {
+    /// Directories to search (together: a copy in one and its twin in
+    /// another are found)
+    #[arg(required = true, value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Ignore files smaller than SIZE (default: 1 byte; e.g. 1MB)
+    #[arg(long, value_name = "SIZE", value_parser = crate::utils::parse_size)]
+    pub min_size: Option<u64>,
+
+    /// Skip entries with matching names, and anything beneath them
+    #[arg(long, value_name = "PATTERN", num_args = 1.., action = clap::ArgAction::Append)]
+    pub exclude: Vec<String>,
+
+    /// Report how much would be read, and read nothing
+    #[arg(long)]
+    pub estimate: bool,
+
+    /// Show at most N duplicate sets, most reclaimable first (0 = all)
+    #[arg(long, value_name = "N", default_value_t = 50)]
+    pub limit: usize,
+
+    /// Output format: table (terminal), csv, or json
+    #[arg(long, value_enum)]
+    pub format: Option<OutputFormat>,
+
+    /// Write to FILE instead of stdout
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
+    /// Threads reading files (default: up to 8; 4 on network filesystems)
+    #[arg(long, value_name = "N")]
+    pub threads: Option<usize>,
+}
+
+/// Arguments of `rudu diff`.
+#[derive(clap::Args, Debug, Clone)]
+pub struct DiffArgs {
+    /// The earlier scan (JSON)
+    #[arg(value_name = "OLD.json")]
+    pub old: PathBuf,
+
+    /// The later scan (JSON)
+    #[arg(value_name = "NEW.json")]
+    pub new: PathBuf,
+
+    /// Show at most N changes, largest first (0 = all)
+    #[arg(long, value_name = "N", default_value_t = 50)]
+    pub limit: usize,
+
+    /// Hide changes smaller than SIZE (e.g. 1GB; an inode count for
+    /// --count-only scans)
+    #[arg(long, value_name = "SIZE", value_parser = crate::utils::parse_size)]
+    pub min_change: Option<u64>,
+
+    /// Only show paths up to N levels below the root
+    #[arg(long, value_name = "N")]
+    pub depth: Option<usize>,
+
+    /// Output format: table (terminal), csv, or json
+    ///
+    /// Defaults to table, or with --output to json for a `.json` file and
+    /// csv otherwise.
+    #[arg(long, value_enum)]
+    pub format: Option<OutputFormat>,
+
+    /// Write to FILE instead of stdout
+    #[arg(long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
 }
 
 /// Arguments of `rudu rm`.
@@ -354,7 +522,7 @@ pub enum SortKey {
 ///
 /// # Fields
 /// * `entry_type` - "DIR" or "FILE"
-/// * `size_bytes` - Size in bytes
+/// * `size_bytes` - Size in bytes (empty with `--count-only`)
 /// * `size_human` - Human-readable size (e.g., "1.2 MB")
 /// * `owner` - Optional owner username
 /// * `path` - Full path to the file or directory
@@ -370,8 +538,8 @@ pub enum SortKey {
 #[derive(Debug, serde::Serialize)]
 pub struct CsvEntry {
     pub entry_type: String,
-    pub size_bytes: u64,
-    pub size_human: String,
+    pub size_bytes: Option<u64>,
+    pub size_human: Option<String>,
     pub owner: Option<String>,
     pub path: String,
     pub inodes: Option<u64>,
@@ -392,7 +560,10 @@ mod tests {
     fn test_memory_limit_parsing() {
         // Test with memory limit specified
         let args = Args::try_parse_from(["rudu", "--memory-limit", "512"]).unwrap();
-        assert_eq!(args.memory_limit, Some(512));
+        assert_eq!(args.memory_limit, Some(MemoryLimit::Mb(512)));
+        let args = Args::try_parse_from(["rudu", "--memory-limit", "auto"]).unwrap();
+        assert_eq!(args.memory_limit, Some(MemoryLimit::Auto));
+        assert!(Args::try_parse_from(["rudu", "--memory-limit", "0"]).is_err());
 
         // Test without memory limit (should be None)
         let args = Args::try_parse_from(["rudu"]).unwrap();
@@ -613,7 +784,7 @@ mod tests {
         ])
         .unwrap();
 
-        assert_eq!(args.memory_limit, Some(1024));
+        assert_eq!(args.memory_limit, Some(MemoryLimit::Mb(1024)));
         assert_eq!(args.depth, Some(3));
         assert_eq!(args.threads, Some(4));
         assert_eq!(args.path, PathBuf::from("/some/path"));

@@ -16,7 +16,7 @@ The document has three blocks:
 | `summary` | Totals over the **whole** scan, before display filters |
 
 Like the CSV, `entries` is affected by `--depth`, `--min-size`, `--max-size`,
-`--older-than`, `--modified-before`, `--modified-since`, `--show-files`, and
+`--older-than`, `--modified-before`, `--modified-since`, `--no-files`, and
 `--sort`. `summary` is not: it describes
 everything that was scanned, so `summary.total_bytes` is the same whatever you
 chose to display. Everything outside the document (the banner, cache statistics,
@@ -35,6 +35,7 @@ warnings) goes to stderr, so stdout is always valid JSON.
     "show_atime": true,
     "purge_days": 100,
     "show_mtime": true,
+    "count_only": false,
     "filters": {
       "depth": 0,
       "show_files": true,
@@ -90,8 +91,10 @@ warnings) goes to stderr, so stdout is always valid JSON.
       "not_found": 0,
       "other": 0,
       "lstat_retries": 0,
+      "read_dir_retries": 0,
       "samples": []
-    }
+    },
+    "types": null
   }
 }
 ```
@@ -108,8 +111,9 @@ warnings) goes to stderr, so stdout is always valid JSON.
 | `show_atime` | boolean | Whether the access-age fields are populated |
 | `purge_days` | integer \| null | The `--purge-days` threshold; `null` unless `show_atime` |
 | `show_mtime` | boolean | Whether the modification-time fields are populated (`--show-mtime`, or either `--modified-*` filter). *Since 1.8.0* |
+| `count_only` | boolean | `--count-only`: rows are directories only, `inodes` holds each one's recursive inode count, and sizes are `null`. *Since 1.9.0* |
 | `filters.depth` | integer \| null | `--depth` |
-| `filters.show_files` | boolean | `--show-files` |
+| `filters.show_files` | boolean | `false` with `--no-files` (or the deprecated `--show-files false`) |
 | `filters.min_size` | integer \| null | `--min-size`, in bytes |
 | `filters.max_size` | integer \| null | `--max-size`, in bytes |
 | `filters.older_than` | integer \| null | `--older-than`, in days (a `3m` on the command line is `90` here) |
@@ -125,11 +129,11 @@ are `null` rather than empty strings.
 | Field | Type | Notes |
 |---|---|---|
 | `entry_type` | `"DIR"` \| `"FILE"` | Symlinks and special files are `FILE` |
-| `size_bytes` | integer | Disk usage (`st_blocks × 512`). For a directory, its whole subtree, hard links counted once |
-| `size_human` | string | e.g. `"1.23 MB"` (decimal units) |
+| `size_bytes` | integer \| null | Disk usage (`st_blocks × 512`). For a directory, its whole subtree, hard links counted once. `null` only with `count_only` |
+| `size_human` | string \| null | e.g. `"1.23 MB"` (decimal units). `null` only with `count_only` |
 | `owner` | string \| null | `null` unless `--show-owner` |
 | `path` | string | Full path, starting with `scan_info.root` |
-| `inodes` | integer \| null | Directories only; `null` unless `--show-inodes` |
+| `inodes` | integer \| null | Directories only; `null` unless `--show-inodes` (direct children) or `count_only` (the directory and everything beneath it) |
 | `atime` | string \| null | `YYYY-MM-DD`, local time; `null` unless `show_atime`. For a directory, its oldest leaf |
 | `atime_unix` | integer \| null | Same, in Unix seconds |
 | `age_days` | integer \| null | Whole days between `atime_unix` and `generated_unix` |
@@ -141,7 +145,8 @@ are `null` rather than empty strings.
 
 | Field | Type | Notes |
 |---|---|---|
-| `total_bytes` | integer | Disk usage of the scan root — what `du -s` reports |
+| `total_bytes` | integer \| null | Disk usage of the scan root — what `du -s` reports. `null` only with `count_only` |
+| `total_inodes` | integer | Only with `count_only`: inodes used by the root and everything beneath it — what `du --inodes -s` reports. *Since 1.9.0* |
 | `files` | integer | Leaf entries scanned (files, symlinks, special files) |
 | `dirs` | integer | Directories scanned, including the root |
 | `cache_hits` | integer | Directories restored from cache |
@@ -151,6 +156,7 @@ are `null` rather than empty strings.
 | `entries_shown` | integer | Length of `entries` |
 | `access_age` | object \| null | `null` unless `show_atime`; see below |
 | `errors` | object | Entries that could not be read; see below. *Since 1.8.0* |
+| `types` | `{ext, files, bytes}[]` \| null | `null` unless `--types`: bytes and files by extension, largest first, the 15 largest then `(other)`; files with no extension are `(none)`. Hard links counted once. *Since 1.9.0* |
 
 `access_age` is the same breakdown rudu prints to stderr with `--show-atime`:
 
@@ -175,13 +181,14 @@ missing from every total, so a non-zero `count` means the numbers are low:
 | `not_found` | integer | Entries that vanished between being listed and read — a tree changing under the scan |
 | `other` | integer | Any other I/O error |
 | `lstat_retries` | integer | Transient `lstat` failures that were retried (see [Running on HPC systems](../guide/hpc.md)), whether or not the retry succeeded |
+| `read_dir_retries` | integer | Directory listings retried after a transient failure. *Since 1.9.0* |
 | `samples[]` | `{path, operation, kind, message}` | The first 20 errors. `operation` is `read_dir` or `lstat`; `kind` is `permission_denied`, `not_found` or `io` |
 
 ## Reading it
 
 ```bash
 # Biggest directories one level down
-rudu /data --format json --depth 1 --show-files false \
+rudu /data --format json --depth 1 --no-files \
   | jq -r '.entries[] | [.size_human, .path] | @tsv' | sort -h
 
 # How much is past the purge threshold?
@@ -206,4 +213,9 @@ files = [e for e in doc["entries"] if e["entry_type"] == "FILE"]
 ## Compatibility
 
 Within `schema_version` 1, fields may be **added** but are never removed,
-renamed, or retyped. Ignore fields you don't recognise.
+renamed, or retyped. Ignore fields you don't recognise. (The size fields became
+nullable in 1.9.0, but are `null` only in `--count-only` documents, which did
+not exist before; every other document is unchanged.)
+
+`rudu diff` and `--compare` read these documents back; see
+[Comparing scans over time](../guide/comparing-scans.md).

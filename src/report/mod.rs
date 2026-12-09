@@ -149,6 +149,8 @@ pub struct Stocktake {
     owners: BTreeMap<String, OwnerTotals>,
     /// Inodes of multi-link files already counted, across every source.
     seen_links: HashSet<(u64, u64)>,
+    /// Bytes and files by extension, over every source.
+    types: crate::types::Breakdown,
 }
 
 /// Run details shown in the report's header and footer.
@@ -170,7 +172,12 @@ struct ReportData<'a> {
     common_parent: Option<String>,
     sources: &'a [SourceTotals],
     owners: Vec<&'a OwnerTotals>,
+    /// The largest file types by bytes, then the rest as `(other)`.
+    types: Vec<crate::types::TypeTotals>,
 }
+
+/// File types listed on the report page.
+const REPORT_TYPES: usize = 20;
 
 impl Stocktake {
     pub fn new(purge_days: u64, now: u64) -> Self {
@@ -180,6 +187,7 @@ impl Stocktake {
             sources: Vec::new(),
             owners: BTreeMap::new(),
             seen_links: HashSet::new(),
+            types: crate::types::Breakdown::default(),
         }
     }
 
@@ -224,6 +232,7 @@ impl Stocktake {
                 EntryType::File => {
                     owner.files += 1;
                     totals.files += 1;
+                    self.types.add_counted(entry);
                     totals.bytes += entry.size;
                     if entry.size > 0 {
                         *owner.b.entry(label.clone()).or_insert(0) += entry.size;
@@ -261,6 +270,7 @@ impl Stocktake {
             common_parent: common_parent(&self.sources),
             sources: &self.sources,
             owners: self.owners.values().collect(),
+            types: self.types.top(REPORT_TYPES),
         };
         let json = serde_json::to_string(&data).context("serialising report data")?;
         // `<` only ever occurs inside JSON strings, where `<` is an

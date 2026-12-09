@@ -1,0 +1,67 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH rudu-dupes 1  "rudu-dupes 1.8.0" 
+.SH NAME
+rudu\-dupes \- Find duplicate files: identical contents under different names
+.SH SYNOPSIS
+\fBrudu dupes\fR [\fB\-\-min\-size\fR] [\fB\-\-exclude\fR] [\fB\-\-estimate\fR] [\fB\-\-limit\fR] [\fB\-\-format\fR] [\fB\-\-output\fR] [\fB\-\-threads\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPATH\fR> 
+.SH DESCRIPTION
+Find duplicate files: identical contents under different names
+.PP
+Reads file contents, unlike every other rudu command, but as little as it can: only files sharing a size with another are opened, then compared on their first and last 4 KiB, and only files still matching are hashed in full. \-\-estimate reports the most that would be read, without reading anything. Hard links are one file, not duplicates. Reports only; it never deletes.
+.SH OPTIONS
+.TP
+\fB\-\-min\-size\fR \fI<SIZE>\fR
+Ignore files smaller than SIZE (default: 1 byte; e.g. 1MB)
+.TP
+\fB\-\-exclude\fR \fI<PATTERN>...\fR
+Skip entries with matching names, and anything beneath them
+.TP
+\fB\-\-estimate\fR
+Report how much would be read, and read nothing
+.TP
+\fB\-\-limit\fR \fI<N>\fR [default: 50]
+Show at most N duplicate sets, most reclaimable first (0 = all)
+.TP
+\fB\-\-format\fR \fI<FORMAT>\fR
+Output format: table (terminal), csv, or json
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+table: Human\-readable table on stdout
+.IP \(bu 2
+csv: CSV, one row per entry
+.IP \(bu 2
+json: One JSON document (schema in the user guide\*(Aqs JSON schema page)
+.RE
+.TP
+\fB\-\-output\fR \fI<FILE>\fR
+Write to FILE instead of stdout
+.TP
+\fB\-\-threads\fR \fI<N>\fR
+Threads reading files (default: up to 8; 4 on network filesystems)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIPATH\fR>
+Directories to search (together: a copy in one and its twin in another are found)
+.SH VERSION
+v1.8.0
+.SH EXAMPLES
+.TP
+\fBrudu dupes \-\-estimate /g/data/ab12\fR
+How much would have to be read, without reading anything.
+.TP
+\fBrudu dupes \-\-min\-size 100MB /g/data/ab12 /scratch/ab12\fR
+Large files duplicated within or across two trees.
+.TP
+\fBrudu dupes /project \-\-format csv \-\-output dupes.csv \-\-limit 0\fR
+Every duplicate set as CSV, one row per file.
+.SH SEE ALSO
+\fBdu\fR(1), \fBrm\fR(1)
+.PP
+Full user guide: https://greensh16.github.io/rudu/

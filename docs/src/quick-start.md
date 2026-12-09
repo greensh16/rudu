@@ -24,7 +24,7 @@ With no path, rudu scans the current directory.
 
 ```bash
 rudu /data --depth 1 --sort size        # biggest top-level directories first
-rudu /data --depth 2 --show-files false # directories only, two levels down
+rudu /data --depth 2 --no-files       # directories only, two levels down
 rudu /project --min-size 1GB --sort size  # only things of 1 GB or more
 rudu /project --exclude .git node_modules # skip these names everywhere
 rudu /data --show-owner --show-inodes   # who owns it, how many entries

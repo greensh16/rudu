@@ -50,6 +50,18 @@ One HTML page summarising several projects by owner, size, inodes and access age
 .TP
 \fBrudu /lustre/big \-\-memory\-limit 900 \-\-no\-cache\fR
 Stay inside a 1 GB batch job memory limit.
+.TP
+\fBrudu /scratch/ab12 \-\-memory\-limit auto\fR
+Inside a Slurm or PBS job: stay under 90% of the job's cgroup memory limit.
+.TP
+\fBrudu /g/data/ab12 \-\-count\-only \-\-depth 2 \-\-sort size\fR
+Which directories use the most inodes, without a stat per file.
+.TP
+\fBrudu /g/data/ab12 \-\-depth 2 \-\-compare last\-week.json\fR
+What grew, shrank, appeared or vanished since an earlier JSON scan.
+.TP
+\fBrudu /g/data/ab12 \-\-types\fR
+Space by file type (extension), after the listing.
 .SH ENVIRONMENT
 .TP
 \fBRUDU_CACHE_DIR\fR
@@ -80,13 +92,38 @@ Delete only files not accessed for 90 days or more, then any directories left em
 Dry run: list files not modified for two years.
 "#;
 
+const DIFF_EXAMPLES: &str = r#".SH EXAMPLES
+.TP
+\fBrudu /g/data/ab12 \-\-depth 3 \-\-format json \-\-output $(date +%F).json\fR
+Save a scan to compare later (from cron or a weekly batch job).
+.TP
+\fBrudu diff 2026\-12\-01.json 2026\-12\-08.json\fR
+The 50 largest changes between the two scans, and by owner when both list owners.
+.TP
+\fBrudu diff old.json new.json \-\-min\-change 10GB \-\-depth 1 \-\-limit 0\fR
+Every top\-level directory that changed by 10 GB or more.
+"#;
+
+const DUPES_EXAMPLES: &str = r#".SH EXAMPLES
+.TP
+\fBrudu dupes \-\-estimate /g/data/ab12\fR
+How much would have to be read, without reading anything.
+.TP
+\fBrudu dupes \-\-min\-size 100MB /g/data/ab12 /scratch/ab12\fR
+Large files duplicated within or across two trees.
+.TP
+\fBrudu dupes /project \-\-format csv \-\-output dupes.csv \-\-limit 0\fR
+Every duplicate set as CSV, one row per file.
+"#;
+
 const SEE_ALSO: &str = r#".SH SEE ALSO
 \fBdu\fR(1), \fBrm\fR(1)
 .PP
 Full user guide: https://greensh16.github.io/rudu/
 "#;
 
-/// The man pages: `rudu.1`, plus one page per subcommand (`rudu-rm.1`).
+/// The man pages: `rudu.1`, plus one page per subcommand (`rudu-rm.1`,
+/// `rudu-diff.1`, `rudu-dupes.1`).
 fn man_pages() -> Vec<(PathBuf, String)> {
     let mut cmd = Args::command();
     // Resolve bin names so the subcommand page shows `rudu rm`, not `rm`.
@@ -109,10 +146,11 @@ fn man_pages() -> Vec<(PathBuf, String)> {
             continue;
         }
         let name = format!("rudu-{}", sub.get_name());
-        let extra = if sub.get_name() == "rm" {
-            RM_EXAMPLES
-        } else {
-            ""
+        let extra = match sub.get_name() {
+            "rm" => RM_EXAMPLES,
+            "diff" => DIFF_EXAMPLES,
+            "dupes" => DUPES_EXAMPLES,
+            _ => "",
         };
         pages.push((
             repo_root().join("man").join(format!("{name}.1")),

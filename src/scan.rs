@@ -51,7 +51,6 @@ fn restore_subtree(
     path: &Path,
     children_index: &HashMap<PathBuf, Vec<PathBuf>>,
     cache: &HashMap<PathBuf, CacheEntry>,
-    show_inodes: bool,
     exclude_matcher: &globset::GlobSet,
     exclude_patterns: &[String],
     dir_totals: &mut HashMap<PathBuf, u64>,
@@ -79,14 +78,13 @@ fn restore_subtree(
             new_cache_entries.insert(child_path.clone(), cached_subentry.clone());
             if cached_subentry.entry_type == EntryType::Dir {
                 dir_totals.insert(child_path.clone(), cached_subentry.size);
-                if show_inodes && let Some(inode_count) = cached_subentry.inode_cnt {
+                if let Some(inode_count) = cached_subentry.inode_cnt {
                     directory_children.insert(child_path.clone(), inode_count);
                 }
                 restore_subtree(
                     child_path,
                     children_index,
                     cache,
-                    show_inodes,
                     exclude_matcher,
                     exclude_patterns,
                     dir_totals,
@@ -213,6 +211,8 @@ pub struct ScanErrors {
     /// Transient `lstat` failures retried (network filesystems); counted
     /// whether or not the retry then succeeded.
     pub lstat_retries: u64,
+    /// Directory listings retried after a transient failure.
+    pub read_dir_retries: u64,
     /// The first [`MAX_ERROR_SAMPLES`] errors.
     pub samples: Vec<ScanErrorSample>,
 }
@@ -272,6 +272,7 @@ impl ScanErrors {
         self.not_found += other.not_found;
         self.other += other.other;
         self.lstat_retries += other.lstat_retries;
+        self.read_dir_retries += other.read_dir_retries;
         let room = MAX_ERROR_SAMPLES.saturating_sub(self.samples.len());
         self.samples
             .extend(other.samples.iter().take(room).cloned());
@@ -768,10 +769,12 @@ fn scan_files_and_dirs_with_monitor(
     pb.set_style(
         ProgressStyle::default_spinner()
             .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"])
-            .template("{spinner} Incremental scan in progress... [{elapsed}]")
+            .template("{spinner} Scanning: {msg} [{elapsed}]")
             .context("Failed to set progress template")?,
     );
     pb.enable_steady_tick(Duration::from_millis(100));
+    crate::progress::start();
+    let ticker = crate::progress::Ticker::start(pb.clone());
 
     // Data structures for aggregating results.
     //
@@ -813,109 +816,109 @@ fn scan_files_and_dirs_with_monitor(
         }
     }
 
-    let walker_iter = WalkDir::new(root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|e| {
-            let path = e.path();
+    // Decides, per walked entry, whether to keep it and descend: exclusions,
+    // then the cache check for directories. Reused by the retry walks below.
+    let mut keep = |e: &walkdir::DirEntry| -> bool {
+        let path = e.path();
 
-            // Apply exclusion filters
-            if exclude_matcher.is_match(path) {
-                return false;
-            }
+        // Apply exclusion filters
+        if exclude_matcher.is_match(path) {
+            return false;
+        }
 
-            if path
-                .components()
-                .any(|c| args.exclude.iter().any(|x| c.as_os_str() == OsStr::new(x)))
+        if path
+            .components()
+            .any(|c| args.exclude.iter().any(|x| c.as_os_str() == OsStr::new(x)))
+        {
+            return false;
+        }
+
+        // The start of a walk: the scan root, or a directory being listed
+        // again after a transient error (already checked the first time).
+        if e.depth() == 0 {
+            return true;
+        }
+
+        // For directories, check if we can skip based on cache.
+        //
+        // The root itself is never treated as a cache hit: a root-level hit
+        // would skip the entire walk and freeze results on stale data, since
+        // the root's mtime/nlink do not change when anything deeper than its
+        // direct children changes.
+        if e.file_type().is_dir() && !args.no_cache && path != root {
+            // A hit requires the directory itself to be unchanged AND
+            // every cached directory beneath it to be unchanged — a
+            // directory's own mtime/nlink say nothing about deeper
+            // structural changes.
+            if let Some(cached_entry) = cache.get(&path.to_path_buf())
+                && let Some(current_metadata) = get_dir_metadata(path)
+                && cached_entry.is_valid(current_metadata.mtime, current_metadata.nlink)
+                && validate_cached_subtree(
+                    path,
+                    &children_index,
+                    &cache,
+                    exclude_matcher,
+                    &args.exclude,
+                )
             {
-                return false;
-            }
+                // Cache hit - we can skip this subtree
+                cache_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
-            // For directories, check if we can skip based on cache.
-            //
-            // The root itself is never treated as a cache hit: a root-level hit
-            // would skip the entire walk and freeze results on stale data, since
-            // the root's mtime/nlink do not change when anything deeper than its
-            // direct children changes.
-            if e.file_type().is_dir() && !args.no_cache && path != root {
-                // A hit requires the directory itself to be unchanged AND
-                // every cached directory beneath it to be unchanged — a
-                // directory's own mtime/nlink say nothing about deeper
-                // structural changes.
-                if let Some(cached_entry) = cache.get(&path.to_path_buf())
-                    && let Some(current_metadata) = get_dir_metadata(path)
-                    && cached_entry.is_valid(current_metadata.mtime, current_metadata.nlink)
-                    && validate_cached_subtree(
-                        path,
-                        &children_index,
-                        &cache,
-                        exclude_matcher,
-                        &args.exclude,
-                    )
-                {
-                    // Cache hit - we can skip this subtree
-                    cache_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-
-                    // Reuse cached aggregated values
-                    dir_totals.insert(path.to_path_buf(), cached_entry.size);
-                    if args.show_inodes
-                        && let Some(inode_count) = cached_entry.inode_cnt
-                    {
-                        directory_children.insert(path.to_path_buf(), inode_count);
-                    }
-
-                    // Store cached entry info for later FileEntry creation
-                    restored_entries.insert(path.to_path_buf(), cached_entry.clone());
-
-                    // Add to new cache (preserving valid entries)
-                    new_cache_entries.insert(path.to_path_buf(), cached_entry.clone());
-
-                    // Restore cached subtree entries (dirs and files) using
-                    // the pre-built children_index.
-                    restore_subtree(
-                        path,
-                        &children_index,
-                        &cache,
-                        args.show_inodes,
-                        exclude_matcher,
-                        &args.exclude,
-                        &mut dir_totals,
-                        &mut directory_children,
-                        &mut restored_entries,
-                        &mut new_cache_entries,
-                    );
-
-                    // Files under this subtree are never walked, so the
-                    // cached total must be propagated to every ancestor up
-                    // to the root — ancestor totals are otherwise built
-                    // only from walked files.
-                    let mut cur = path.parent();
-                    while let Some(p) = cur {
-                        dir_totals
-                            .entry(p.to_path_buf())
-                            .and_modify(|v| *v += cached_entry.size)
-                            .or_insert(cached_entry.size);
-                        if p == root {
-                            break;
-                        }
-                        cur = p.parent();
-                    }
-
-                    // The skipped directory itself is also invisible to the
-                    // aggregation pass — count it as a child of its parent.
-                    if args.show_inodes
-                        && let Some(parent) = path.parent()
-                    {
-                        *directory_children.entry(parent.to_path_buf()).or_insert(0) += 1;
-                    }
-
-                    return false; // Skip walking into this subtree
+                // Reuse cached aggregated values
+                dir_totals.insert(path.to_path_buf(), cached_entry.size);
+                if let Some(inode_count) = cached_entry.inode_cnt {
+                    directory_children.insert(path.to_path_buf(), inode_count);
                 }
-                cache_misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
 
-            true
-        });
+                // Store cached entry info for later FileEntry creation
+                restored_entries.insert(path.to_path_buf(), cached_entry.clone());
+
+                // Add to new cache (preserving valid entries)
+                new_cache_entries.insert(path.to_path_buf(), cached_entry.clone());
+
+                // Restore cached subtree entries (dirs and files) using
+                // the pre-built children_index.
+                restore_subtree(
+                    path,
+                    &children_index,
+                    &cache,
+                    exclude_matcher,
+                    &args.exclude,
+                    &mut dir_totals,
+                    &mut directory_children,
+                    &mut restored_entries,
+                    &mut new_cache_entries,
+                );
+
+                // Files under this subtree are never walked, so the
+                // cached total must be propagated to every ancestor up
+                // to the root — ancestor totals are otherwise built
+                // only from walked files.
+                let mut cur = path.parent();
+                while let Some(p) = cur {
+                    dir_totals
+                        .entry(p.to_path_buf())
+                        .and_modify(|v| *v += cached_entry.size)
+                        .or_insert(cached_entry.size);
+                    if p == root {
+                        break;
+                    }
+                    cur = p.parent();
+                }
+
+                // The skipped directory itself is also invisible to the
+                // aggregation pass — count it as a child of its parent.
+                if let Some(parent) = path.parent() {
+                    *directory_children.entry(parent.to_path_buf()).or_insert(0) += 1;
+                }
+
+                return false; // Skip walking into this subtree
+            }
+            cache_misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+
+        true
+    };
 
     // Collect entries with memory monitoring
     let mut walker_entries: Vec<walkdir::DirEntry> = Vec::new();
@@ -924,43 +927,94 @@ fn scan_files_and_dirs_with_monitor(
     let mut errors = ScanErrors::default();
     let retries_before = lstat_retries();
 
-    // No manual tick per entry: enable_steady_tick already animates the
-    // spinner from its own thread (PARALLELISM_REVIEW.md P8).
-    for item in walker_iter {
-        let entry = match item {
-            Ok(entry) => entry,
-            Err(e) => {
-                errors.record_walk(&e);
+    // Directories whose listing failed transiently (an NFS timeout, a stale
+    // handle), to list again once the current walk is done: (path, retries
+    // so far). The first walk is of the root; each retry walks one such
+    // directory's contents, skipping whatever the failed attempt had already
+    // yielded (a listing can fail part-way through).
+    let mut relist: Vec<(PathBuf, u32)> = Vec::new();
+    let mut walk: Option<(PathBuf, u32)> = Some((root.to_path_buf(), 0));
+    'walks: while let Some((walk_root, attempt)) = walk.take() {
+        let is_retry = attempt > 0;
+        let already: std::collections::HashSet<PathBuf> = if is_retry {
+            std::thread::sleep(crate::utils::retry_delay(attempt - 1));
+            walker_entries
+                .iter()
+                .filter(|e| e.path().parent() == Some(walk_root.as_path()))
+                .map(|e| e.path().to_path_buf())
+                .collect()
+        } else {
+            Default::default()
+        };
+        let mut walker_iter = WalkDir::new(&walk_root)
+            .min_depth(usize::from(is_retry))
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(&mut keep);
+
+        // No manual tick per entry: enable_steady_tick already animates the
+        // spinner from its own thread (PARALLELISM_REVIEW.md P8).
+        while let Some(item) = walker_iter.next() {
+            let entry = match item {
+                Ok(entry) => entry,
+                Err(e) => {
+                    if let (Some(dir), Some(io)) = (e.path(), e.io_error())
+                        && crate::utils::is_transient(io)
+                    {
+                        // Retries already spent on this directory: the walk's
+                        // own root may be a retry; anything beneath is new.
+                        let spent = if dir == walk_root { attempt } else { 0 };
+                        if spent < crate::utils::retries() {
+                            errors.read_dir_retries += 1;
+                            relist.push((dir.to_path_buf(), spent + 1));
+                            continue;
+                        }
+                    }
+                    errors.record_walk(&e);
+                    continue;
+                }
+            };
+            if is_retry && already.contains(entry.path()) {
+                // Seen (and, for a directory, walked) by the failed attempt.
+                if entry.file_type().is_dir() {
+                    walker_iter.skip_current_dir();
+                }
                 continue;
             }
-        };
-        // Ctrl+C / SIGTERM: stop walking and finish with what we have.
-        if crate::interrupt::requested() {
-            interrupted = true;
-            break;
-        }
-        // Increment counter and check memory every N entries
-        entry_counter += 1;
-        if entry_counter % memory_check_interval == 0
-            && let Some(ref monitor) = monitor
-            && let Ok(mut mem_monitor) = monitor.lock()
-        {
-            if mem_monitor.exceeds_limit() {
-                eprintln!("⚠️  Memory limit exceeded, terminating scan early");
-                memory_exceeded = true;
-                break;
-            } else if !memory_nearing_limit && mem_monitor.nearing_limit() {
-                eprintln!("⚠️  Memory usage nearing limit, disabling cache and heavy features");
-                memory_nearing_limit = true;
-                // Disable caching dynamically to reduce memory usage
-                crate::cache::set_enabled(false);
+            // Ctrl+C / SIGTERM: stop walking and finish with what we have.
+            if crate::interrupt::requested() {
+                interrupted = true;
+                break 'walks;
             }
-        }
+            // Increment counter and check memory every N entries
+            entry_counter += 1;
+            if (entry_counter as u64).is_multiple_of(crate::progress::PUBLISH_EVERY) {
+                crate::progress::set_walked(entry_counter as u64);
+            }
+            if entry_counter % memory_check_interval == 0
+                && let Some(ref monitor) = monitor
+                && let Ok(mut mem_monitor) = monitor.lock()
+            {
+                if mem_monitor.exceeds_limit() {
+                    eprintln!("⚠️  Memory limit exceeded, terminating scan early");
+                    memory_exceeded = true;
+                    break 'walks;
+                } else if !memory_nearing_limit && mem_monitor.nearing_limit() {
+                    eprintln!("⚠️  Memory usage nearing limit, disabling cache and heavy features");
+                    memory_nearing_limit = true;
+                    // Disable caching dynamically to reduce memory usage
+                    crate::cache::set_enabled(false);
+                }
+            }
 
-        walker_entries.push(entry);
+            walker_entries.push(entry);
+        }
+        walk = relist.pop();
     }
 
     phase_timings.push(walkdir_timer.finish());
+    crate::progress::set_walked(walker_entries.len() as u64);
+    crate::progress::set_phase(crate::progress::Phase::Reading);
 
     // Disk I/O phase - process entries that weren't cached
     let disk_io_timer = PhaseTimer::new("Disk-usage I/O");
@@ -971,10 +1025,11 @@ fn scan_files_and_dirs_with_monitor(
     let walk_interrupted = interrupted;
     let scan_jobs: Vec<ScanJob> = walker_entries
         .par_iter()
-        .filter_map(|entry| {
+        .map_init(crate::progress::Batch::default, |progress, entry| {
             if !walk_interrupted && crate::interrupt::requested() {
                 return None;
             }
+            progress.tick();
             let path = entry.path().to_path_buf();
             let is_dir = entry.file_type().is_dir();
             // One lstat per entry: size, mtime, nlink, owner, and inode identity
@@ -995,8 +1050,10 @@ fn scan_files_and_dirs_with_monitor(
                 error,
             })
         })
+        .flatten()
         .collect();
     phase_timings.push(disk_io_timer.finish());
+    crate::progress::set_phase(crate::progress::Phase::Aggregating);
     interrupted |= crate::interrupt::requested();
     for job in &scan_jobs {
         if let Some(e) = &job.error {
@@ -1053,12 +1110,30 @@ fn scan_files_and_dirs_with_monitor(
         }
     }
 
-    // Count children for inode tracking - skip if memory nearing limit to save memory
-    if args.show_inodes && !memory_nearing_limit {
+    // Count children for inode tracking, whether or not --show-inodes is on:
+    // the counts are cached, and a cache written without them made every
+    // later --show-inodes run show 0 for hit directories. Skipped near the
+    // memory limit, where no cache is saved anyway.
+    if !memory_nearing_limit {
+        // Siblings are walked together, so runs of the same parent are
+        // counted locally and flushed once per run: one map lookup per
+        // directory rather than a hash and key allocation per entry.
+        let mut run: Option<(&Path, u64)> = None;
         for job in &scan_jobs {
-            if let Some(parent) = job.path.parent() {
-                *directory_children.entry(parent.to_path_buf()).or_insert(0) += 1;
+            let Some(parent) = job.path.parent() else {
+                continue;
+            };
+            match &mut run {
+                Some((p, n)) if *p == parent => *n += 1,
+                _ => {
+                    if let Some((p, n)) = run.replace((parent, 1)) {
+                        *directory_children.entry(p.to_path_buf()).or_insert(0) += n;
+                    }
+                }
             }
+        }
+        if let Some((p, n)) = run {
+            *directory_children.entry(p.to_path_buf()).or_insert(0) += n;
         }
     }
 
@@ -1108,11 +1183,7 @@ fn scan_files_and_dirs_with_monitor(
                 (entry, cache_entry)
             } else {
                 let size = dir_totals.get(&job.path).copied().unwrap_or(0);
-                let inode_count = if args.show_inodes {
-                    directory_children.get(&job.path).copied().unwrap_or(0)
-                } else {
-                    0
-                };
+                let inode_count = directory_children.get(&job.path).copied().unwrap_or(0);
 
                 // Create cache entry for this directory
                 let cache_entry = job.meta.as_ref().map(|metadata| {
@@ -1121,11 +1192,8 @@ fn scan_files_and_dirs_with_monitor(
                         size,
                         mtime: metadata.mtime,
                         nlink: metadata.nlink,
-                        inode_cnt: if args.show_inodes {
-                            Some(inode_count)
-                        } else {
-                            None
-                        },
+                        // Always cached (see the counting above).
+                        inode_cnt: (!memory_nearing_limit).then_some(inode_count),
                         owner: metadata.owner,
                         entry_type: EntryType::Dir,
                         atime: Some(metadata.atime),
@@ -1187,7 +1255,11 @@ fn scan_files_and_dirs_with_monitor(
             } else {
                 None
             },
-            inodes: cached_entry.inode_cnt,
+            inodes: if args.show_inodes {
+                cached_entry.inode_cnt
+            } else {
+                None
+            },
             entry_type: cached_entry.entry_type,
             // Conservative by construction: a cached atime can only be older
             // than the truth, so it over-states age and never hides risk.
@@ -1207,7 +1279,12 @@ fn scan_files_and_dirs_with_monitor(
 
     phase_timings.push(aggregation_timer.finish());
 
-    pb.finish_with_message("Incremental scan complete");
+    drop(ticker);
+    crate::progress::set_phase(crate::progress::Phase::Done);
+    pb.finish_with_message(format!(
+        "done, {} entries",
+        crate::progress::describe_count(all_entries.len() as u64)
+    ));
 
     // Print cache statistics
     let hits = cache_hits.load(std::sync::atomic::Ordering::Relaxed);
@@ -1259,5 +1336,132 @@ fn scan_files_and_dirs_with_monitor(
         memory_status,
         interrupted,
         errors,
+    })
+}
+
+/// `--count-only`: inodes per directory from directory listings alone.
+///
+/// No entry beneath the root is `stat`ed: the walk takes each entry's type
+/// from `readdir`'s `d_type`, as `rudu rm` does, so on Lustre no file costs a
+/// round trip to the storage servers. Each directory's count is itself plus
+/// everything beneath it (`du --inodes`); only directories are returned, with
+/// `size` 0 and the count in `inodes`. The cache is not used: it is keyed on
+/// metadata this mode never reads.
+///
+/// Counting is O(entries): each entry bumps its parent's direct count, and
+/// one pass over the directories, deepest first, rolls the counts up.
+pub fn count_only(
+    root: &Path,
+    args: &Args,
+    exclude_matcher: &globset::GlobSet,
+    sort_key: SortKey,
+) -> Result<ScanResult> {
+    let pb = ProgressBar::new_spinner();
+    pb.set_style(
+        ProgressStyle::default_spinner()
+            .tick_strings(&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"])
+            .template("{spinner} Counting: {msg} [{elapsed}]")
+            .context("Failed to set progress template")?,
+    );
+    pb.enable_steady_tick(Duration::from_millis(100));
+    crate::progress::start();
+    let ticker = crate::progress::Ticker::start(pb.clone());
+    let timer = PhaseTimer::new("WalkDir");
+
+    let mut counts: HashMap<PathBuf, u64> = HashMap::new();
+    let mut errors = ScanErrors::default();
+    let mut interrupted = false;
+    let mut walked: u64 = 0;
+    let walker = WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            !exclude_matcher.is_match(e.path())
+                && !e
+                    .path()
+                    .components()
+                    .any(|c| args.exclude.iter().any(|x| c.as_os_str() == OsStr::new(x)))
+        });
+    for item in walker {
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(e) => {
+                errors.record_walk(&e);
+                continue;
+            }
+        };
+        if crate::interrupt::requested() {
+            interrupted = true;
+            break;
+        }
+        walked += 1;
+        if walked.is_multiple_of(crate::progress::PUBLISH_EVERY) {
+            crate::progress::set_walked(walked);
+        }
+        if entry.file_type().is_dir() {
+            // Counts itself; its children add to it below.
+            *counts.entry(entry.path().to_path_buf()).or_insert(0) += 1;
+        }
+        if entry.depth() > 0
+            && let Some(parent) = entry.path().parent()
+            && !entry.file_type().is_dir()
+            && let Some(n) = counts.get_mut(parent)
+        {
+            *n += 1;
+        }
+    }
+    crate::progress::set_walked(walked);
+    crate::progress::set_phase(crate::progress::Phase::Aggregating);
+    let mut phase_timings = vec![timer.finish()];
+    let timer = PhaseTimer::new("Aggregation");
+
+    // Roll subdirectory totals into their parents, deepest first, so each
+    // directory is complete before it is added upward.
+    let mut dirs: Vec<PathBuf> = counts.keys().cloned().collect();
+    dirs.sort_unstable_by_key(|p| std::cmp::Reverse(p.components().count()));
+    for dir in &dirs {
+        if dir.as_path() == root {
+            continue;
+        }
+        let n = counts[dir];
+        if let Some(parent) = dir.parent()
+            && let Some(total) = counts.get_mut(parent)
+        {
+            *total += n;
+        }
+    }
+
+    let mut entries: Vec<FileEntry> = counts
+        .into_iter()
+        .map(|(path, n)| FileEntry {
+            path,
+            size: 0,
+            owner: None,
+            inodes: Some(n),
+            entry_type: EntryType::Dir,
+            atime: None,
+            at_risk_bytes: None,
+            link_id: None,
+            mtime: None,
+        })
+        .collect();
+    match sort_key {
+        SortKey::Size => entries.par_sort_by(|a, b| b.inodes.cmp(&a.inodes)),
+        SortKey::Name => entries.par_sort_by(|a, b| a.path.cmp(&b.path)),
+    }
+    phase_timings.push(timer.finish());
+    drop(ticker);
+    crate::progress::set_phase(crate::progress::Phase::Done);
+    pb.finish_with_message(format!(
+        "done, {} entries",
+        crate::progress::describe_count(walked)
+    ));
+
+    Ok(ScanResult {
+        entries,
+        phase_timings,
+        interrupted,
+        errors,
+        ..ScanResult::default()
     })
 }

@@ -1,0 +1,66 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH rudu-diff 1  "rudu-diff 1.8.0" 
+.SH NAME
+rudu\-diff \- Compare two JSON scans: what grew, shrank, appeared or vanished
+.SH SYNOPSIS
+\fBrudu diff\fR [\fB\-\-limit\fR] [\fB\-\-min\-change\fR] [\fB\-\-depth\fR] [\fB\-\-format\fR] [\fB\-\-output\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIOLD.json\fR> <\fINEW.json\fR> 
+.SH DESCRIPTION
+Compare two JSON scans: what grew, shrank, appeared or vanished
+.PP
+OLD and NEW are `rudu \-\-format json` documents of the same tree, taken at different times (from cron or a batch job, say). Paths are matched relative to each scan\*(Aqs root, and only rows written to both can be compared, so use the same \-\-depth for both scans. Largest change first. Scans taken with \-\-count\-only compare inode counts.
+.SH OPTIONS
+.TP
+\fB\-\-limit\fR \fI<N>\fR [default: 50]
+Show at most N changes, largest first (0 = all)
+.TP
+\fB\-\-min\-change\fR \fI<SIZE>\fR
+Hide changes smaller than SIZE (e.g. 1GB; an inode count for \-\-count\-only scans)
+.TP
+\fB\-\-depth\fR \fI<N>\fR
+Only show paths up to N levels below the root
+.TP
+\fB\-\-format\fR \fI<FORMAT>\fR
+Output format: table (terminal), csv, or json
+
+Defaults to table, or with \-\-output to json for a `.json` file and csv otherwise.
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+table: Human\-readable table on stdout
+.IP \(bu 2
+csv: CSV, one row per entry
+.IP \(bu 2
+json: One JSON document (schema in the user guide\*(Aqs JSON schema page)
+.RE
+.TP
+\fB\-\-output\fR \fI<FILE>\fR
+Write to FILE instead of stdout
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIOLD.json\fR>
+The earlier scan (JSON)
+.TP
+<\fINEW.json\fR>
+The later scan (JSON)
+.SH VERSION
+v1.8.0
+.SH EXAMPLES
+.TP
+\fBrudu /g/data/ab12 \-\-depth 3 \-\-format json \-\-output $(date +%F).json\fR
+Save a scan to compare later (from cron or a weekly batch job).
+.TP
+\fBrudu diff 2026\-12\-01.json 2026\-12\-08.json\fR
+The 50 largest changes between the two scans, and by owner when both list owners.
+.TP
+\fBrudu diff old.json new.json \-\-min\-change 10GB \-\-depth 1 \-\-limit 0\fR
+Every top\-level directory that changed by 10 GB or more.
+.SH SEE ALSO
+\fBdu\fR(1), \fBrm\fR(1)
+.PP
+Full user guide: https://greensh16.github.io/rudu/

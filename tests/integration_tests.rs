@@ -400,8 +400,8 @@ fn test_memory_limit_with_small_temp_dir() {
         no_cache: true, // Disable cache to simplify the test
         cache_ttl: 604800,
         profile: false,
-        memory_limit: Some(1),        // 1 MB limit - very low
-        memory_check_interval_ms: 50, // Check very frequently
+        memory_limit: Some(rudu::cli::MemoryLimit::Mb(1)), // 1 MB limit - very low
+        memory_check_interval_ms: 50,                      // Check very frequently
         show_atime: false,
         purge_days: 100,
         older_than: None,

@@ -27,8 +27,13 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// Totals over the complete scan, computed before display filters run.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ScanTotals {
-    /// Disk usage of the scan root (hard links counted once, as `du` does).
-    pub total_bytes: u64,
+    /// Disk usage of the scan root (hard links counted once, as `du` does);
+    /// `None` with `--count-only`, which reads no sizes.
+    pub total_bytes: Option<u64>,
+    /// Inodes used by the scan root and everything beneath it; only with
+    /// `--count-only`, whose main result it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_inodes: Option<u64>,
     pub files: u64,
     pub dirs: u64,
     pub cache_hits: u64,
@@ -46,6 +51,8 @@ pub struct JsonContext<'a> {
     pub age_summary: Option<&'a AgeSummary>,
     /// Entries that could not be read.
     pub errors: &'a ScanErrors,
+    /// Space by file type, with `--types`.
+    pub types: Option<&'a [crate::types::TypeTotals]>,
 }
 
 /// A `--modified-*` bound: as given, and resolved to a Unix time.
@@ -77,6 +84,7 @@ struct ScanInfo<'a> {
     show_atime: bool,
     purge_days: Option<u64>,
     show_mtime: bool,
+    count_only: bool,
     filters: Filters<'a>,
 }
 
@@ -87,6 +95,7 @@ struct Summary<'a> {
     entries_shown: usize,
     access_age: Option<&'a AgeSummary>,
     errors: &'a ScanErrors,
+    types: Option<&'a [crate::types::TypeTotals]>,
 }
 
 /// Serialises rows lazily, converting each [`FileEntry`] as it is written.
@@ -130,6 +139,7 @@ pub fn render(entries: &[FileEntry], args: &Args, now: u64, ctx: &JsonContext) -
             show_atime: args.show_atime,
             purge_days: args.show_atime.then_some(args.purge_days),
             show_mtime: args.show_mtime,
+            count_only: args.count_only,
             filters: Filters {
                 depth: args.depth,
                 show_files: args.show_files,
@@ -153,6 +163,7 @@ pub fn render(entries: &[FileEntry], args: &Args, now: u64, ctx: &JsonContext) -
             entries_shown: entries.len(),
             access_age: ctx.age_summary,
             errors: ctx.errors,
+            types: ctx.types,
         },
     };
 

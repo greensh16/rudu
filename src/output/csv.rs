@@ -23,8 +23,8 @@ pub fn row(entry: &FileEntry, args: &Args, now: u64) -> CsvEntry {
     let mtime = if args.show_mtime { entry.mtime } else { None };
     CsvEntry {
         entry_type: entry.entry_type.as_str().to_string(),
-        size_bytes: entry.size,
-        size_human: format_size(entry.size, DECIMAL),
+        size_bytes: (!args.count_only).then_some(entry.size),
+        size_human: (!args.count_only).then(|| format_size(entry.size, DECIMAL)),
         owner: entry.owner.clone(),
         path: entry.path.display().to_string(),
         inodes: entry.inodes,
