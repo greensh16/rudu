@@ -1,0 +1,97 @@
+# Running on HPC systems
+
+rudu was written for shared parallel filesystems such as Lustre on NCI's Gadi.
+This page covers the settings that matter there.
+
+## Use the static binary
+
+Login and compute nodes often run an older Linux than the one rudu was built
+on. The `rudu-linux-x86_64` [release binary](../installation.md) is statically
+linked, so it runs on Gadi (Rocky 8) and similar systems without
+`GLIBC_... not found` errors.
+
+## Threads on parallel filesystems
+
+Every file rudu looks at costs a request to the filesystem's metadata server,
+and other users share that server. When the directory you scan is on Lustre,
+NFS, GPFS, BeeGFS, CephFS, PanFS, AFS, 9P or SMB, rudu therefore uses **at most
+8 threads** and tells you so on stderr. More threads rarely help there and add
+load for everyone.
+
+- `--threads N` overrides this, in either direction.
+- `rudu rm` uses 8 threads on these filesystems even on a one-core job,
+  because deletes wait on the server, not the CPU (see
+  [Deleting data](rm.md#threads)).
+- On local disks rudu uses every core.
+
+## Login node or batch job?
+
+A scan of a few hundred thousand files is fine on a login node. For anything
+bigger, such as a whole project, a group stocktake or a large `rudu rm`, use a
+batch job. Login nodes have per-user CPU and memory limits, and long jobs there
+may be killed.
+
+## Memory limits
+
+Batch jobs are killed when they exceed their memory request. `--memory-limit MB`
+keeps rudu inside a budget:
+
+- rudu checks its own memory use while scanning.
+- At about 95% of the limit it stops using the cache and drops optional work.
+- At 100% it stops early and prints what it has. The results are then a
+  **lower bound**, and JSON output marks them `"partial": true`.
+- Unless you also give `--threads`, it uses at most 2 threads.
+
+Set the limit a little below the job's memory request, to leave room for
+everything else in the job:
+
+```bash
+rudu /g/data/ab12 --memory-limit 3500 --threads 4 --output ab12.csv
+```
+
+Memory use grows with the number of entries scanned, not their size. To size a
+job, run a smaller part of the tree with `--profile`, which reports peak memory,
+and scale up from there.
+
+## A stocktake as a PBS job
+
+Gadi uses PBS Pro. Jobs must declare which `/g/data` and `/scratch` projects
+they touch with `-l storage`:
+
+```bash
+#!/bin/bash
+#PBS -P ab12
+#PBS -q normal
+#PBS -l ncpus=4
+#PBS -l mem=8GB
+#PBS -l walltime=04:00:00
+#PBS -l storage=gdata/gb02+gdata/if69+scratch/ab12
+#PBS -l wd
+
+export RUDU_CACHE_DIR=/scratch/ab12/$USER/.cache
+
+~/bin/rudu --report stocktake.html \
+    --source /g/data/gb02 /g/data/if69 \
+    --report-title "Group data stocktake" \
+    --threads 4 --memory-limit 7000
+```
+
+Submit it with `qsub stocktake.pbs`, then copy `stocktake.html` to your own
+machine and open it in a browser.
+
+## The same on Slurm
+
+```bash
+#!/bin/bash
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=8G
+#SBATCH --time=04:00:00
+
+rudu /project/ab12 --threads "$SLURM_CPUS_PER_TASK" --memory-limit 7000 \
+    --format json --output ab12.json
+```
+
+## Keeping the cache off your home quota
+
+The cache goes under `~/.cache` by default. If home space is tight, set
+`RUDU_CACHE_DIR` to scratch, as in the job above. See [Caching](caching.md).

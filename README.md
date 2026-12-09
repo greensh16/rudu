@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/greensh16/rudu/actions/workflows/ci.yml/badge.svg)](https://github.com/greensh16/rudu/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/rudu-hpc)](https://crates.io/crates/rudu-hpc)
-[![docs.rs](https://img.shields.io/docsrs/rudu-hpc)](https://docs.rs/rudu-hpc)
+[![User guide](https://img.shields.io/badge/docs-user%20guide-blue)](https://greensh16.github.io/rudu/)
 [![Release](https://img.shields.io/github/v/release/greensh16/rudu)](https://github.com/greensh16/rudu/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/greensh16/rudu/total)](https://github.com/greensh16/rudu/releases)
 [![License](https://img.shields.io/github/license/greensh16/rudu)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)](docs/INSTALLATION.md)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)](https://greensh16.github.io/rudu/installation.html)
 [![Rust](https://img.shields.io/badge/rust-2024%20edition-orange)](https://doc.rust-lang.org/edition-guide/rust-2024/index.html)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19160335.svg)](https://doi.org/10.5281/zenodo.19160335)
 
@@ -34,7 +34,7 @@ rudu rm --yes /scratch/ab12/old_run           # parallel rm -rf
 rudu rm --yes --older-than 90 /scratch/ab12   # delete only files unread for 90+ days
 ```
 
-For the full options reference and annotated examples, see [docs/basic-usage.md](docs/basic-usage.md).
+For every option, with examples, see the **[user guide](https://greensh16.github.io/rudu/)**, or `man rudu`.
 
 ---
 
@@ -43,7 +43,7 @@ For the full options reference and annotated examples, see [docs/basic-usage.md]
 - **Parallel scanning** — work-stealing thread pool via `rayon`; configurable with `--threads N`
 - **True disk usage** — `st_blocks × 512`, same as `du`
 - **Depth, size & exclusion filtering** — `--depth N`, `--min-size 10MB`, `--max-size 1GB`, `--exclude PATTERN`, opt-in `--auto-exclude`
-- **Flexible output** — terminal table, CSV, or JSON (`--format`, schema in [docs/json-schema.md](docs/json-schema.md))
+- **Flexible output** — terminal table, CSV, or JSON (`--format`, see the [JSON schema](https://greensh16.github.io/rudu/reference/json-schema.html))
 - **Owner & inode info** — `--show-owner`, `--show-inodes`
 - **Access-age reporting** — `--show-atime` shows how close data is to a scratch purge policy (NCI `/scratch`: 100 days); `--older-than`, `--purge-days`
 - **HTML stocktake report** — `--report FILE --source PATH...` scans several data sources (e.g. NCI projects) and writes one self-contained page: storage, inodes, and access age per owner and per source, with an interactive chart and sortable table
@@ -56,12 +56,18 @@ For the full options reference and annotated examples, see [docs/basic-usage.md]
 
 ## Documentation
 
-| Guide | Description |
-|-------|-------------|
-| [Basic Usage](docs/basic-usage.md) | Invocation syntax, all flags, annotated examples |
-| [Exclude Tutorial](docs/exclude_tutorial.md) | Pattern exclusion in depth, with real-world examples |
-| [Performance Guide](docs/performance.md) | Benchmarks, tuning, thread-pool strategy |
-| [Platform Support](docs/PLATFORM_SUPPORT.md) | macOS / Linux / BSD / Windows notes, RSS tracking |
+The **[rudu user guide](https://greensh16.github.io/rudu/)** covers installation, every feature, HPC usage and troubleshooting. Its source is in [`docs/`](docs/src/SUMMARY.md).
+
+| | |
+|---|---|
+| [Installation](https://greensh16.github.io/rudu/installation.html) | Static binaries for HPC systems, crates.io, source |
+| [Quick start](https://greensh16.github.io/rudu/quick-start.html) | The commands you'll use most |
+| [Access age and scratch purges](https://greensh16.github.io/rudu/guide/access-age.html) | What a purge will take, and how accurate that is |
+| [Deleting data with `rudu rm`](https://greensh16.github.io/rudu/guide/rm.html) | Parallel deletion and its safety rails |
+| [Running on HPC systems](https://greensh16.github.io/rudu/guide/hpc.html) | Threads on Lustre, memory limits, PBS and Slurm jobs |
+| [CLI reference](https://greensh16.github.io/rudu/reference/cli.html) | Every flag, generated from `--help` |
+
+Man pages (`rudu.1`, `rudu-rm.1`) are attached to each release and live in [`man/`](man/). API docs for the library crate are on [docs.rs](https://docs.rs/rudu-hpc).
 
 ---
 
@@ -78,6 +84,8 @@ For the full options reference and annotated examples, see [docs/basic-usage.md]
 ---
 
 ## Installation
+
+Prebuilt binaries for Linux (static, so they run on older HPC systems such as Gadi) and macOS are attached to every [release](https://github.com/greensh16/rudu/releases/latest); see the [installation guide](https://greensh16.github.io/rudu/installation.html).
 
 ```bash
 # From source
@@ -104,8 +112,10 @@ Contributions are welcome. For major changes please open an issue first.
 cargo test
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
-cargo doc --open
+mdbook serve docs --open    # preview the user guide
 ```
+
+After changing a flag or its help text, regenerate the man pages and CLI reference with `RUDU_UPDATE_DOCS=1 cargo test --test cli_docs`.
 
 ---
 

@@ -10,7 +10,7 @@ edition = "2024"
 description = "A fast, parallel replacement for du, with incremental caching, memory limits, and access-age reporting for HPC scratch filesystems"
 repository = "https://github.com/greensh16/rudu"
 homepage = "https://github.com/greensh16/rudu"
-documentation = "https://github.com/greensh16/rudu/wiki"
+documentation = "https://greensh16.github.io/rudu/"
 readme = "README.md"
 license = "GPL-3.0-only"
 keywords = ["du", "disk-usage", "filesystem", "cli", "hpc"]
@@ -63,6 +63,8 @@ proptest = "1"
 # access-time tests need their own libc handle to backdate atimes via utimes.
 libc = "0.2"
 walkdir = "2.5"
+clap_mangen = "0.3"
+clap-markdown = "0.1"
 # Memory benchmarking - using criterion fork with memory tracking
 # criterion-memtrack = { git = "https://github.com/jemalloc/criterion-memtrack" }
 

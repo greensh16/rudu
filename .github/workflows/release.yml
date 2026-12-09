@@ -191,6 +191,12 @@ jobs:
           path: dist/
           merge-multiple: true
 
+      # The man pages are generated from src/cli.rs and committed (the test
+      # suite fails if they are stale), so the tagged tree already has the
+      # right ones; attach them alongside the binaries.
+      - name: Add man pages
+        run: cp man/rudu.1 man/rudu-rm.1 dist/
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:

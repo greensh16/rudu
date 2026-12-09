@@ -31,6 +31,9 @@ use std::path::PathBuf;
     author = "Sam Green",
     version = env!("CARGO_PKG_VERSION"),
     about,
+    // Without this, `--help` and the generated docs show the doc comment
+    // above (written for developers) instead of the crate description.
+    long_about = None,
     args_conflicts_with_subcommands = true
 )]
 pub struct Args {
@@ -281,7 +284,7 @@ pub enum OutputFormat {
     Table,
     /// CSV, one row per entry
     Csv,
-    /// One JSON document; schema in docs/json-schema.md
+    /// One JSON document (schema in the user guide's JSON schema page)
     Json,
 }
 

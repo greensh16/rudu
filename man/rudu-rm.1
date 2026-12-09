@@ -1,0 +1,60 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH rudu-rm 1  "rudu-rm 1.7.0" 
+.SH NAME
+rudu\-rm \- Delete directory trees, or the files in them matching filters, in parallel
+.SH SYNOPSIS
+\fBrudu rm\fR [\fB\-\-yes\fR] [\fB\-\-older\-than\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-exclude\fR] [\fB\-\-remove\-empty\-dirs\fR] [\fB\-\-list\fR] [\fB\-\-threads\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPATH\fR> 
+.SH DESCRIPTION
+Delete directory trees, or the files in them matching filters, in parallel
+.PP
+A dry run unless \-\-yes is given: it reports what would be removed and deletes nothing. Without filters each PATH is removed entirely, like `rm \-rf`. With \-\-older\-than, \-\-min\-size or \-\-max\-size only matching files are removed and directories are kept (see \-\-remove\-empty\-dirs).
+.PP
+Symlinks are removed, never followed, and the walk never crosses into another filesystem. Access ages always come from a fresh lstat, never the scan cache.
+.SH OPTIONS
+.TP
+\fB\-\-yes\fR
+Actually delete. Without it, nothing is removed
+.TP
+\fB\-\-older\-than\fR \fI<DAYS>\fR
+Only remove files not accessed for at least DAYS days
+.TP
+\fB\-\-min\-size\fR \fI<SIZE>\fR
+Only remove files using at least SIZE on disk (e.g. 10MB, 1.5GiB)
+.TP
+\fB\-\-max\-size\fR \fI<SIZE>\fR
+Only remove files using at most SIZE on disk
+.TP
+\fB\-\-exclude\fR \fI<PATTERN>...\fR
+Never remove entries with matching names, or anything beneath them
+.TP
+\fB\-\-remove\-empty\-dirs\fR
+With filters: also remove directories left empty (never PATH itself)
+.TP
+\fB\-\-list\fR
+Print every path removed (or that would be) to stdout
+.TP
+\fB\-\-threads\fR \fI<N>\fR
+Number of threads (default: all cores; 8 on network filesystems, however few cores)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIPATH\fR>
+Files or directories to remove (or to remove matching files from)
+.SH VERSION
+v1.7.0
+.SH EXAMPLES
+.TP
+\fBrudu rm /scratch/ab12/old_run\fR
+Dry run: report what would be deleted, and delete nothing.
+.TP
+\fBrudu rm \-\-yes /scratch/ab12/old_run\fR
+Delete the tree in parallel, like rm \-rf.
+.TP
+\fBrudu rm \-\-yes \-\-older\-than 90 \-\-remove\-empty\-dirs /scratch/ab12\fR
+Delete only files not accessed for 90 days or more, then any directories left empty.
+.SH SEE ALSO
+\fBdu\fR(1), \fBrm\fR(1)
+.PP
+Full user guide: https://greensh16.github.io/rudu/
