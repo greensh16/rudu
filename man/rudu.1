@@ -1,0 +1,169 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH rudu 1  "rudu 1.7.0" 
+.SH NAME
+rudu \- A fast, parallel replacement for du, with incremental caching, memory limits, and access\-age reporting for HPC scratch filesystems
+.SH SYNOPSIS
+\fBrudu\fR [\fB\-\-depth\fR] [\fB\-\-sort\fR] [\fB\-\-show\-files\fR] [\fB\-\-exclude\fR] [\fB\-\-auto\-exclude\fR] [\fB\-\-show\-owner\fR] [\fB\-\-output\fR] [\fB\-\-format\fR] [\fB\-\-threads\fR] [\fB\-\-show\-inodes\fR] [\fB\-\-no\-cache\fR] [\fB\-\-cache\-ttl\fR] [\fB\-\-profile\fR] [\fB\-\-memory\-limit\fR] [\fB\-\-show\-atime\fR] [\fB\-\-purge\-days\fR] [\fB\-\-older\-than\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-report\fR] [\fB\-\-source\fR] [\fB\-\-report\-title\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIPATH\fR] [\fIsubcommands\fR]
+.SH DESCRIPTION
+A fast, parallel replacement for du, with incremental caching, memory limits, and access\-age reporting for HPC scratch filesystems
+.SH OPTIONS
+.TP
+\fB\-\-depth\fR \fI<DEPTH>\fR
+Limit output to directories up to N levels deep
+.TP
+\fB\-\-sort\fR \fI<SORT>\fR [default: name]
+Sort output by name or size
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+name
+.IP \(bu 2
+size
+.RE
+.TP
+\fB\-\-show\-files\fR \fI<SHOW_FILES>\fR [default: true]
+Show individual files at the target depth (default: true)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+true
+.IP \(bu 2
+false
+.RE
+.TP
+\fB\-\-exclude\fR \fI<PATTERN>...\fR
+Exclude entries with matching names (e.g., \*(Aq.git\*(Aq, \*(Aqnode_modules\*(Aq)
+.TP
+\fB\-\-auto\-exclude\fR
+Also exclude common noise directories (.git, node_modules, target, __pycache__, tool caches)
+
+Off by default, because it changes totals so they no longer match `du`. The full list is printed to stderr when it is applied.
+.TP
+\fB\-\-show\-owner\fR
+Show owner (username) of each file/directory
+.TP
+\fB\-\-output\fR \fI<FILE>\fR
+Write output to FILE instead of stdout (CSV unless \-\-format says otherwise)
+.TP
+\fB\-\-format\fR \fI<FORMAT>\fR
+Output format: table (terminal), csv, or json
+
+Defaults to `table` on stdout, or `csv` when \-\-output is given, as before. `\-\-format csv` or `\-\-format json` without \-\-output writes to stdout. `table` cannot be written to a file.
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+table: Human\-readable table on stdout
+.IP \(bu 2
+csv: CSV, one row per entry
+.IP \(bu 2
+json: One JSON document (schema in the user guide\*(Aqs JSON schema page)
+.RE
+.TP
+\fB\-\-threads\fR \fI<N>\fR
+Limit the number of CPU threads used (default: use all available)
+.TP
+\fB\-\-show\-inodes\fR
+Show inode usage (i.e., number of files/subdirectories in each dir)
+.TP
+\fB\-\-no\-cache\fR
+Disable caching and force a full rescan
+.TP
+\fB\-\-cache\-ttl\fR \fI<CACHE_TTL>\fR [default: 604800]
+Cache TTL in seconds (default: 604800 = 7 days)
+.TP
+\fB\-\-profile\fR
+Enable performance profiling and show timing summary
+.TP
+\fB\-\-memory\-limit\fR \fI<MB>\fR
+Set memory usage limit in megabytes (MB)
+.TP
+\fB\-\-show\-atime\fR
+Show last access time (atime) and access age in days
+
+For directories this reports the *oldest* entry in the subtree — the one that will be purged first — plus the bytes beneath it already past the `\-\-purge\-days` threshold.
+.TP
+\fB\-\-purge\-days\fR \fI<DAYS>\fR [default: 100]
+Access\-age threshold in days for "at risk" reporting (NCI /scratch: 100)
+.TP
+\fB\-\-older\-than\fR \fI<DAYS>\fR
+Only show entries not accessed for at least DAYS days (implies \-\-show\-atime)
+.TP
+\fB\-\-min\-size\fR \fI<SIZE>\fR
+Hide entries smaller than SIZE (e.g. 10MB, 1.5GiB, 4096)
+
+A display filter only: hidden entries still count toward their parent directories\*(Aq totals, so the sizes shown stay correct. Units are decimal by default (KB/MB/GB = powers of 1000), matching the sizes rudu prints; use KiB/MiB/GiB for powers of 1024.
+.TP
+\fB\-\-max\-size\fR \fI<SIZE>\fR
+Hide entries larger than SIZE (e.g. 100MB, 2GiB)
+
+The upper\-bound counterpart to `\-\-min\-size`, with the same units. A display filter only: hidden entries still count toward their parents\*(Aq totals. Combine the two for a size band: `\-\-min\-size 1MB \-\-max\-size 10MB`.
+.TP
+\fB\-\-report\fR \fI<FILE>\fR
+Write an HTML stocktake report to FILE instead of printing a table
+
+Scans every `\-\-source` (or PATH, if no sources are given) and reports storage, inodes, and access age per owner and per source. Implies owner resolution; `\-\-depth`, `\-\-sort`, `\-\-older\-than`, and `\-\-min\-size` do not apply. `\-\-purge\-days` sets the "not accessed" threshold.
+.TP
+\fB\-\-source\fR \fI<[LABEL=]PATH>...\fR
+Data sources for \-\-report: directories to scan, as PATH or LABEL=PATH
+
+Without a label, the directory\*(Aqs own name is used, so `\-\-source /g/data/gb02 /g/data/if69` reports `gb02` and `if69`.
+.TP
+\fB\-\-report\-title\fR \fI<TEXT>\fR [default: Data Stocktake]
+Title shown at the top of the \-\-report page
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.TP
+[\fIPATH\fR] [default: .]
+Path to scan (defaults to current directory)
+.SH SUBCOMMANDS
+.TP
+rudu\-rm(1)
+Delete directory trees, or the files in them matching filters, in parallel
+.TP
+rudu\-help(1)
+Print this message or the help of the given subcommand(s)
+.SH VERSION
+v1.7.0
+.SH AUTHORS
+Sam Green
+.SH EXAMPLES
+.TP
+\fBrudu /data \-\-depth 2 \-\-sort size\fR
+Top two levels of /data, largest first.
+.TP
+\fBrudu /project \-\-exclude .git node_modules \-\-output usage.csv\fR
+Skip .git and node_modules, and write CSV instead of a table.
+.TP
+\fBrudu /scratch/ab12 \-\-older\-than 100 \-\-sort size\fR
+What a 100\-day scratch purge would remove.
+.TP
+\fBrudu /data \-\-format json | jq .summary\fR
+Structured output for scripts.
+.TP
+\fBrudu \-\-report stocktake.html \-\-source /g/data/gb02 /g/data/if69\fR
+One HTML page summarising several projects by owner, size, inodes and access age.
+.TP
+\fBrudu /lustre/big \-\-memory\-limit 900 \-\-no\-cache\fR
+Stay inside a 1 GB batch job memory limit.
+.SH ENVIRONMENT
+.TP
+\fBRUDU_CACHE_DIR\fR
+Directory whose rudu/ subdirectory holds the scan caches. Defaults to $XDG_CACHE_HOME, then ~/.cache.
+.SH SEE ALSO
+\fBdu\fR(1), \fBrm\fR(1)
+.PP
+Full user guide: https://greensh16.github.io/rudu/

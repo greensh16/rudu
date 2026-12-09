@@ -34,7 +34,7 @@ Every planned item shipped; see `CHANGELOG.md`.
 - **Report totals deduplicate hard links by `(dev, ino)`** — across all sources and on cache-hit runs; report totals now match `du`
 
 **Output** *(carried from the v1.5.0 plan)*
-- **`--format json`** — `scan_info`, `entries`, and `summary` blocks; schema in `docs/json-schema.md`
+- **`--format json`** — `scan_info`, `entries`, and `summary` blocks; schema in `docs/src/reference/json-schema.md`
 - **`--format csv`** — CSV to stdout or `--output`; one shared row conversion, so CSV and JSON cannot drift
 
 **Filtering** *(carried from the v1.5.0 plan)*

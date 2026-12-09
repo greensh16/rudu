@@ -3,7 +3,7 @@
 //! One document with three blocks — `scan_info` (how the scan was run),
 //! `entries` (the displayed rows, same fields as CSV), and `summary` (totals
 //! over the *whole* scan, before display filters). The schema is documented in
-//! `docs/json-schema.md`; bump [`SCHEMA_VERSION`] on any incompatible change.
+//! `docs/src/reference/json-schema.md`; bump [`SCHEMA_VERSION`] on any incompatible change.
 //!
 //! Entries are serialised straight to the writer as they are converted, so the
 //! output never exists twice in memory — on a multi-million-entry scan that is
