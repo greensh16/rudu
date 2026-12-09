@@ -5,6 +5,84 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-09
+
+### Features
+
+#### Modification-time filters: `--modified-before`, `--modified-since`, `--show-mtime`
+- `--modified-before TIME` and `--modified-since TIME` show entries by when
+  they were last changed, as `--older-than` does by when they were last read.
+  TIME is an age (`36h`, `7d`, `2w`, `3m`, `1y`; a month is always 30 days and
+  a year 365, so a spec means the same on every date) or a local date or time
+  (`2025-01-01`, `2025-01-01T13:30`, or RFC 3339 with an offset). A bare
+  number is rejected as ambiguous. Both flags together select a window.
+- A directory's mtime is the **newest** change anywhere in its subtree, its
+  own included (a deletion changes only the directory). So
+  `--modified-before 1y` shows a directory only when the whole tree has been
+  idle for a year, and `--modified-since 7d` shows every directory on the
+  path to a recent change. The rollup runs over the complete scan, before
+  display filters, like the access-age rollup.
+- Display filters, like the size filters: hidden entries still count toward
+  their parents, so totals still match `du`.
+- `--show-mtime` (implied by either filter) adds a `MODIFIED` column to the
+  table and fills new `mtime` (`YYYY-MM-DD HH:MM`) and `mtime_unix` CSV/JSON
+  fields. **CSV gains two columns, appended at the end**; existing columns
+  keep their positions. The JSON additions are compatible, so
+  `schema_version` stays 1; `scan_info` also gains `show_mtime` and
+  `filters.modified_before`/`modified_since` (`{spec, unix}`).
+- No extra syscall: mtime comes from the same `lstat`, and from the cache,
+  which already stored it for validation, so cached runs report it too.
+- `rudu rm` takes both flags. There, a file whose mtime cannot be read is
+  never selected.
+- `--older-than` (scan and `rm`) also accepts `100d`, `2w`, `3m` and `1y`;
+  a bare day count works as before.
+
+#### Configuration file and presets
+- `~/.rudu.toml` holds `[defaults]`, applied to every scan, and
+  `[presets.NAME]`, applied with `--preset NAME`. Keys are long flag names
+  (`show-owner` or `show_owner`). Precedence: command line, then preset,
+  then defaults. A flag on the command line replaces the config value
+  outright; `exclude` lists are not merged.
+- Each value is turned back into its flag and parsed by clap with the rest of
+  the command line, so config values get exactly the CLI's validation, and
+  errors name the file. Unknown keys are errors, even when overridden on the
+  command line, so typos surface immediately. The flags a config added are
+  echoed on stderr.
+- Built-in presets: `hpc` (`--show-owner --show-atime --sort size`) and `dev`
+  (`--auto-exclude --sort size --depth 1`); the file can redefine them.
+- `rudu --init-config` writes a commented starter file and never overwrites.
+  `--config FILE` and `$RUDU_CONFIG` (empty: no file) choose another file;
+  `--no-config` ignores it. Config never applies to `rudu rm`.
+- New dependency: `toml`.
+
+### Reliability
+
+- **Ctrl+C and `SIGTERM` keep partial results.** The scan stops walking, reads
+  the entries already found, writes the table, CSV, JSON or HTML report, and
+  exits 130 (`SIGINT`) or 143 (`SIGTERM`). JSON marks it `summary.partial` and
+  the new `summary.interrupted`; no cache is saved. `SIGTERM` is what Slurm
+  and PBS send when a job reaches its walltime, before `SIGKILL`, so a
+  stocktake that runs out of time still leaves labelled lower bounds behind.
+  A multi-source report covers the sources finished so far. A second signal
+  exits immediately. A signal ignored at startup (as for background jobs in
+  scripts) stays ignored.
+- **Unreadable entries are reported.** Directories that could not be listed
+  and entries whose `lstat` failed used to be dropped silently, so an
+  unreadable directory just looked small. They are now counted by kind
+  (permission denied, vanished mid-scan, other), summarised in a stderr
+  warning after the output, and reported in a new JSON `summary.errors`
+  block with the first 20 in full.
+- **Transient `lstat` failures are retried**: `ETIMEDOUT` (NFS soft mounts),
+  `ESTALE`, `EINTR` and `EAGAIN`, up to 3 times after 50, 100 and 200 ms. `EIO`
+  and everything else fail at once. Retries are counted in
+  `summary.errors.lstat_retries`. Directory listings are not retried.
+
+### Performance
+
+- Scan time unchanged within noise (`scripts/perf_check.py`, 50k entries:
+  +0.9% vs 1.7.0; JSON +1.3% vs CSV). The mtime rollup only runs with
+  `--show-mtime` or a `--modified-*` filter.
+
 ## [1.7.0] - 2026-12-09
 
 ### Features

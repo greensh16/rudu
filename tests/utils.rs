@@ -30,6 +30,7 @@ fn test_sort_entries() {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
         FileEntry {
             path: PathBuf::from("/home/user/a.txt"),
@@ -40,6 +41,7 @@ fn test_sort_entries() {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
         FileEntry {
             path: PathBuf::from("/home/user/c.txt"),
@@ -50,6 +52,7 @@ fn test_sort_entries() {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
     ];
 
@@ -226,6 +229,7 @@ fn test_sort_entries_size_ties_are_stable_by_relative_order() {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
         FileEntry {
             path: PathBuf::from("/second"),
@@ -236,6 +240,7 @@ fn test_sort_entries_size_ties_are_stable_by_relative_order() {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
     ];
     sort_entries(&mut entries, SortKey::Size);
@@ -263,6 +268,7 @@ fn test_sort_entries_single_entry_unchanged() {
         atime: None,
         at_risk_bytes: None,
         link_id: None,
+        mtime: None,
     }];
     sort_entries(&mut entries, SortKey::Size);
     assert_eq!(entries[0].path, PathBuf::from("/only"));

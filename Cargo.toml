@@ -4,7 +4,7 @@
 # [lib] and [[bin]] sections below), so the command users type, and the
 # `use rudu::...` paths in tests and benches, are unchanged.
 name = "rudu-hpc"
-version = "1.7.0"
+version = "1.8.0"
 authors = ["Sam Green"]
 edition = "2024"
 description = "A fast, parallel replacement for du, with incremental caching, memory limits, and access-age reporting for HPC scratch filesystems"
@@ -51,6 +51,7 @@ num_cpus = "1.16"
 serde_json = "1.0"
 sysinfo = "0.30"
 chrono = { version = "0.4", features = ["serde"] }
+toml = "1"
 
 [profile.release]
 strip = true

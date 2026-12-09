@@ -21,7 +21,8 @@
 //!
 //! # Two modes
 //!
-//! Without filters (`--older-than`, `--min-size`, `--max-size`) each root is
+//! Without filters (`--older-than`, `--modified-before`, `--modified-since`,
+//! `--min-size`, `--max-size`) each root is
 //! removed entirely. With filters only *leaves* (files, symlinks, and other
 //! non-directories) that match every filter are removed; directories stay,
 //! unless [`Options::remove_empty_dirs`] is set, in which case directories
@@ -81,6 +82,10 @@ pub struct Options {
     pub delete: bool,
     /// Only leaves not accessed for at least this many whole days.
     pub older_than: Option<u64>,
+    /// Only leaves last modified before this Unix time (exclusive).
+    pub modified_before: Option<u64>,
+    /// Only leaves last modified at or after this Unix time.
+    pub modified_since: Option<u64>,
     /// Only leaves using at least this much disk (`st_blocks × 512`).
     pub min_size: Option<u64>,
     /// Only leaves using at most this much disk.
@@ -98,7 +103,11 @@ pub struct Options {
 impl Options {
     /// Whether any filter was given, i.e. only matching leaves are removed.
     pub fn filtered(&self) -> bool {
-        self.older_than.is_some() || self.min_size.is_some() || self.max_size.is_some()
+        self.older_than.is_some()
+            || self.min_size.is_some()
+            || self.max_size.is_some()
+            || self.modified_before.is_some()
+            || self.modified_since.is_some()
     }
 
     /// Whether every leaf is `lstat`ed, so bytes can be reported. Only a real,
@@ -112,7 +121,15 @@ impl Options {
             m.atime
                 .is_some_and(|at| atime::age_days(at, self.now) >= days)
         });
+        // Unlike the scan's display filter, an unknown mtime never matches:
+        // deletion must only ever act on what it could check.
+        let modified_ok = (self.modified_before.is_none() && self.modified_since.is_none())
+            || m.mtime.is_some_and(|t| {
+                self.modified_before.is_none_or(|c| t < c)
+                    && self.modified_since.is_none_or(|c| t >= c)
+            });
         old_enough
+            && modified_ok
             && self.min_size.is_none_or(|min| m.bytes >= min)
             && self.max_size.is_none_or(|max| m.bytes <= max)
     }
@@ -380,6 +397,7 @@ struct Meta {
     /// Disk usage, `st_blocks × 512`, as everywhere else in rudu.
     bytes: u64,
     atime: Option<u64>,
+    mtime: Option<u64>,
 }
 
 impl Meta {
@@ -394,6 +412,7 @@ impl Meta {
             nlink: st.st_nlink as u64,
             bytes: (st.st_blocks as u64).saturating_mul(512),
             atime: u64::try_from(st.st_atime).ok(),
+            mtime: u64::try_from(st.st_mtime).ok(),
         }
     }
 }

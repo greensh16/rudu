@@ -23,10 +23,10 @@ One row per displayed entry, always with the same columns:
 
 ```console
 $ rudu project --depth 1 --format csv
-entry_type,size_bytes,size_human,owner,path,inodes,atime,atime_unix,age_days,at_risk_bytes
-DIR,3416064,3.42 MB,,project,,,,,
-DIR,12288,12.29 kB,,project/config,,,,,
-DIR,3371008,3.37 MB,,project/data,,,,,
+entry_type,size_bytes,size_human,owner,path,inodes,atime,atime_unix,age_days,at_risk_bytes,mtime,mtime_unix
+DIR,3416064,3.42 MB,,project,,,,,,,
+DIR,12288,12.29 kB,,project/config,,,,,,,
+DIR,3371008,3.37 MB,,project/data,,,,,,,
 ...
 ```
 
@@ -40,12 +40,15 @@ DIR,3371008,3.37 MB,,project/data,,,,,
 | `inodes` | Entries directly inside a directory, with `--show-inodes` |
 | `atime`, `atime_unix`, `age_days` | Last access as a date, Unix time and age in days, with `--show-atime` |
 | `at_risk_bytes` | Directories only: bytes beneath past `--purge-days`, with `--show-atime` |
+| `mtime`, `mtime_unix` | Last modification as `YYYY-MM-DD HH:MM` and Unix time, with `--show-mtime`. For a directory, the newest anywhere beneath it. *Since 1.8.0* |
 
 Columns whose flag wasn't given are left empty. They aren't dropped, so
-scripts can rely on the column order.
+scripts can rely on the column order. (1.8.0 appended the two `mtime`
+columns at the end; earlier columns kept their positions.)
 
 The same filters apply as for the table: `--depth`, `--sort`, `--min-size`,
-`--max-size`, `--older-than` and `--show-files`.
+`--max-size`, `--older-than`, `--modified-before`, `--modified-since` and
+`--show-files`.
 
 ## JSON
 
@@ -54,7 +57,26 @@ The same filters apply as for the table: `--depth`, `--sort`, `--min-size`,
 - `scan_info`: how the scan was run (root, rudu version, time, every filter).
 - `entries`: exactly the CSV rows, as objects with the same field names.
 - `summary`: totals for the **whole** scan, before display filters, including
-  the access-age breakdown when `--show-atime` is on.
+  the access-age breakdown when `--show-atime` is on, and an `errors` block
+  counting entries that could not be read.
+
+## Partial results
+
+If a scan is stopped early, its output is still written, and marked:
+
+- **Ctrl+C or `SIGTERM`** stops the walk, finishes the entries already found,
+  writes the table, CSV, JSON or report, and exits with status 130 (Ctrl+C) or
+  143 (`SIGTERM`). A second Ctrl+C exits immediately, writing nothing.
+- **`--memory-limit`** stops the scan when the limit is reached (exit status 0).
+
+Either way the cache is not saved, a note goes to stderr, and in JSON
+`summary.partial` is `true` (with `summary.interrupted` telling the two apart).
+Every total is then a lower bound.
+
+Entries rudu could not read — a directory without read permission, a file
+that vanished mid-scan — are counted separately. A one-line warning goes to
+stderr after the output, and JSON has the counts and the first 20 errors in
+`summary.errors`. Their contents are missing from the totals.
 
 ```bash
 # Biggest directories one level down

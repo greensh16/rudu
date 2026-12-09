@@ -87,6 +87,17 @@ A fast, parallel replacement for du, with incremental caching, memory limits, an
 
   Default value: `100`
 * `--older-than <DAYS>` — Only show entries not accessed for at least DAYS days (implies --show-atime)
+
+   A number of days, or a number with a unit: 100d, 2w, 3m (30 days), 1y (365 days).
+* `--show-mtime` — Show last modification time; for directories, the newest in the subtree
+
+  Default value: `false`
+* `--modified-before <TIME>` — Only show entries last modified before TIME (implies --show-mtime)
+
+   TIME is an age (36h, 7d, 2w, 3m = 90 days, 1y = 365 days) or a local date or time (2025-01-01, 2025-01-01T13:30). A directory counts as modified when anything beneath it was, so it is shown only if its whole subtree is older than TIME.
+* `--modified-since <TIME>` — Only show entries modified at or after TIME (implies --show-mtime)
+
+   Same TIME forms as --modified-before. A directory is shown when anything beneath it was modified since TIME. Give both flags for a window.
 * `--min-size <SIZE>` — Hide entries smaller than SIZE (e.g. 10MB, 1.5GiB, 4096)
 
    A display filter only: hidden entries still count toward their parent directories' totals, so the sizes shown stay correct. Units are decimal by default (KB/MB/GB = powers of 1000), matching the sizes rudu prints; use KiB/MiB/GiB for powers of 1024.
@@ -102,6 +113,16 @@ A fast, parallel replacement for du, with incremental caching, memory limits, an
 * `--report-title <TEXT>` — Title shown at the top of the --report page
 
   Default value: `Data Stocktake`
+* `--preset <NAME>` — Apply the named preset from the config file (built in: hpc, dev)
+* `--config <FILE>` — Read defaults from FILE instead of ~/.rudu.toml (or $RUDU_CONFIG)
+* `--no-config` — Ignore the config file; use built-in defaults only
+
+  Default value: `false`
+* `--init-config` — Write a commented starter config file and exit
+
+   Writes to --config FILE if given, else $RUDU_CONFIG, else ~/.rudu.toml. An existing file is never overwritten.
+
+  Default value: `false`
 
 
 
@@ -122,7 +143,9 @@ Symlinks are removed, never followed, and the walk never crosses into another fi
 ###### **Options:**
 
 * `--yes` — Actually delete. Without it, nothing is removed
-* `--older-than <DAYS>` — Only remove files not accessed for at least DAYS days
+* `--older-than <DAYS>` — Only remove files not accessed for at least DAYS days (or 2w, 3m, 1y)
+* `--modified-before <TIME>` — Only remove files last modified before TIME (7d, 3m, 2025-01-01, …)
+* `--modified-since <TIME>` — Only remove files modified at or after TIME
 * `--min-size <SIZE>` — Only remove files using at least SIZE on disk (e.g. 10MB, 1.5GiB)
 * `--max-size <SIZE>` — Only remove files using at most SIZE on disk
 * `--exclude <PATTERN>` — Never remove entries with matching names, or anything beneath them

@@ -18,6 +18,8 @@ use std::path::PathBuf;
 /// * `at_risk_bytes` - Directories only: bytes under this directory belonging
 ///   to files older than the access-age policy threshold
 /// * `link_id` - `(dev, ino)` of a multi-link leaf, for hard-link dedup
+/// * `mtime` - Optional last-modification time (Unix seconds); for
+///   directories the *newest* in the subtree, see [`crate::mtime`]
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FileEntry {
     pub path: PathBuf,
@@ -48,6 +50,14 @@ pub struct FileEntry {
     /// Not serialised: it is bookkeeping, not output.
     #[serde(skip)]
     pub link_id: Option<(u64, u64)>,
+    /// Last modification time in whole seconds since the Unix epoch.
+    ///
+    /// For a file, its own `st_mtime`; `None` if the stat failed. For a
+    /// directory, the scan records its own `st_mtime` and
+    /// [`crate::mtime::apply_rollup`] raises it to the *newest* mtime anywhere
+    /// in its subtree. Comes from the same `lstat` as size and atime, and from
+    /// the cache on hit subtrees, so it costs no extra syscall.
+    pub mtime: Option<u64>,
 }
 
 /// Represents the type of file system entry.
@@ -91,6 +101,7 @@ mod tests {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         };
 
         assert_eq!(entry.size, 1024);

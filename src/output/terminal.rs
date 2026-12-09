@@ -6,6 +6,7 @@
 use crate::atime::{age_days, format_date};
 use crate::cli::Args;
 use crate::data::{EntryType, FileEntry};
+use crate::mtime::format_datetime;
 use anyhow::Result;
 use humansize::{DECIMAL, format_size};
 use std::path::Path;
@@ -14,6 +15,18 @@ use std::path::Path;
 const ATIME_COL: usize = 18;
 /// Width of the at-risk column (`1.23 GB (45%)`).
 const RISK_COL: usize = 16;
+
+/// Width of the modification-time column (`YYYY-MM-DD HH:MM`).
+const MTIME_COL: usize = 16;
+
+/// Renders the modification-time column, or nothing without `--show-mtime`.
+fn mtime_cell(entry: &FileEntry, args: &Args) -> String {
+    if !args.show_mtime {
+        return String::new();
+    }
+    let text = entry.mtime.map_or_else(|| "-".to_string(), format_datetime);
+    format!("{:<width$} ", text, width = MTIME_COL)
+}
 
 /// Renders the access-age columns for one entry.
 ///
@@ -55,10 +68,10 @@ fn atime_cells(entry: &FileEntry, args: &Args, now: u64) -> String {
     )
 }
 
-/// Prints the column header, but only when `--show-atime` adds columns whose
-/// meaning is not obvious from the values alone.
+/// Prints the column header, but only when `--show-atime` or `--show-mtime`
+/// adds columns whose meaning is not obvious from the values alone.
 fn print_header(args: &Args) {
-    if !args.show_atime {
+    if !args.show_atime && !args.show_mtime {
         return;
     }
     let owner = if args.show_owner {
@@ -71,15 +84,25 @@ fn print_header(args: &Args) {
     } else {
         String::new()
     };
+    let modified = if args.show_mtime {
+        format!("{:<width$} ", "MODIFIED", width = MTIME_COL)
+    } else {
+        String::new()
+    };
+    let access = if args.show_atime {
+        format!(
+            "{:<width$} {:<risk$} ",
+            "LAST ACCESS",
+            format!("AT RISK (>={}d)", args.purge_days),
+            width = ATIME_COL,
+            risk = RISK_COL,
+        )
+    } else {
+        String::new()
+    };
     println!(
-        "       {:<12} {}{:<width$} {:<risk$} {}PATH",
-        "SIZE",
-        owner,
-        "LAST ACCESS",
-        format!("AT RISK (>={}d)", args.purge_days),
-        inodes,
-        width = ATIME_COL,
-        risk = RISK_COL,
+        "       {:<12} {}{}{}{}PATH",
+        "SIZE", owner, modified, access, inodes
     );
 }
 
@@ -105,7 +128,7 @@ pub fn render(entries: &[FileEntry], args: &Args, root: &Path, now: u64) -> Resu
         };
 
         let display_path = entry.path.strip_prefix(root).unwrap_or(&entry.path);
-        let access = atime_cells(entry, args, now);
+        let access = mtime_cell(entry, args) + &atime_cells(entry, args, now);
 
         match entry.entry_type {
             EntryType::Dir => {

@@ -36,8 +36,14 @@ Skip .git and node_modules, and write CSV instead of a table.
 \fBrudu /scratch/ab12 \-\-older\-than 100 \-\-sort size\fR
 What a 100\-day scratch purge would remove.
 .TP
+\fBrudu /g/data/ab12 \-\-modified\-before 1y \-\-depth 2 \-\-sort size\fR
+Directories in which nothing has changed for a year, largest first.
+.TP
 \fBrudu /data \-\-format json | jq .summary\fR
 Structured output for scripts.
+.TP
+\fBrudu /scratch/ab12 \-\-preset hpc\fR
+Owners, access ages, largest first: the built\-in \fBhpc\fR preset.
 .TP
 \fBrudu \-\-report stocktake.html \-\-source /g/data/gb02 /g/data/if69\fR
 One HTML page summarising several projects by owner, size, inodes and access age.
@@ -48,6 +54,15 @@ Stay inside a 1 GB batch job memory limit.
 .TP
 \fBRUDU_CACHE_DIR\fR
 Directory whose rudu/ subdirectory holds the scan caches. Defaults to $XDG_CACHE_HOME, then ~/.cache.
+.TP
+\fBRUDU_CONFIG\fR
+Config file to read instead of ~/.rudu.toml. Set but empty: read no config file.
+.SH FILES
+.TP
+\fI~/.rudu.toml\fR
+Default flags in a \fB[defaults]\fR table, and named presets in \fB[presets.NAME]\fR tables, keyed by long flag name. Flags on the command line take precedence. \fBrudu \-\-init\-config\fR writes a commented starter file.
+.SH EXIT STATUS
+0 on success, including a scan cut short by \fB\-\-memory\-limit\fR. 130 or 143 when interrupted by SIGINT (Ctrl+C) or SIGTERM: the partial results found so far are written first. 1 on any other error.
 "#;
 
 const RM_EXAMPLES: &str = r#".SH EXAMPLES
@@ -60,6 +75,9 @@ Delete the tree in parallel, like rm \-rf.
 .TP
 \fBrudu rm \-\-yes \-\-older\-than 90 \-\-remove\-empty\-dirs /scratch/ab12\fR
 Delete only files not accessed for 90 days or more, then any directories left empty.
+.TP
+\fBrudu rm \-\-list \-\-modified\-before 2y /scratch/ab12/runs\fR
+Dry run: list files not modified for two years.
 "#;
 
 const SEE_ALSO: &str = r#".SH SEE ALSO

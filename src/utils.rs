@@ -294,6 +294,9 @@ pub struct DirMetadata {
     /// granularity for access-age reporting, never compared for equality the
     /// way cache validation compares mtime.
     pub atime: u64,
+    /// Last modification time in whole seconds, for display and the
+    /// `--modified-*` filters; `mtime` keeps nanoseconds for cache validation.
+    pub mtime_secs: u64,
 }
 
 /// Get entry metadata (mtime, atime, nlink, size, owner, dev/ino) for caching.
@@ -304,14 +307,57 @@ pub struct DirMetadata {
 /// Symbolic links are NOT followed (matching `du`): a symlink reports its
 /// own metadata, never its target's.
 pub fn get_dir_metadata(path: &Path) -> Option<DirMetadata> {
-    let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    lstat_metadata(path).ok()
+}
 
-    // Use MaybeUninit to avoid undefined behavior with zeroed stat struct
+/// How many times a transient `lstat` failure is retried, and the first delay.
+/// Delays double: 50, 100, 200 ms — at most 350 ms spent on one entry.
+const LSTAT_RETRIES: u32 = 3;
+const LSTAT_BACKOFF: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `lstat` retries performed so far in this process (see [`lstat_metadata`]).
+static LSTAT_RETRY_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Number of `lstat` retries performed so far in this process.
+pub fn lstat_retries() -> u64 {
+    LSTAT_RETRY_COUNT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether an `lstat` error is worth retrying: interrupted or would-block
+/// calls, an NFS soft-mount timeout, or a stale file handle (re-resolving the
+/// path is exactly what recovers from `ESTALE`).
+///
+/// `EIO` is deliberately not retried: on a failing disk it is permanent, and a
+/// tree of unreadable files would spend 350 ms on each.
+fn is_transient(err: &std::io::Error) -> bool {
+    matches!(
+        err.raw_os_error(),
+        Some(libc::EINTR | libc::EAGAIN | libc::ETIMEDOUT | libc::ESTALE)
+    )
+}
+
+/// [`get_dir_metadata`] with the error kept, retrying transient failures.
+///
+/// On network filesystems an `lstat` can fail transiently — a soft-mounted
+/// NFS server timing out, a handle going stale under a concurrent rename — and
+/// without a retry the entry would be counted as zero bytes. Transient errors
+/// (see `is_transient`) are retried up to three times with exponential backoff;
+/// anything else (permission denied, not found) fails at once. The success
+/// path costs nothing extra.
+pub fn lstat_metadata(path: &Path) -> std::io::Result<DirMetadata> {
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+
     let mut stat_buf = std::mem::MaybeUninit::<stat>::uninit();
-    let result = unsafe { libc_lstat(c_path.as_ptr(), stat_buf.as_mut_ptr()) };
-
-    if result != 0 {
-        return None;
+    let mut attempt = 0;
+    while unsafe { libc_lstat(c_path.as_ptr(), stat_buf.as_mut_ptr()) } != 0 {
+        let err = std::io::Error::last_os_error();
+        if attempt == LSTAT_RETRIES || !is_transient(&err) {
+            return Err(err);
+        }
+        LSTAT_RETRY_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::thread::sleep(LSTAT_BACKOFF * 2u32.pow(attempt));
+        attempt += 1;
     }
 
     let stat_buf = unsafe { stat_buf.assume_init() };
@@ -327,7 +373,7 @@ pub fn get_dir_metadata(path: &Path) -> Option<DirMetadata> {
     #[allow(clippy::unnecessary_cast)]
     let dev = stat_buf.st_dev as u64;
 
-    Some(DirMetadata {
+    Ok(DirMetadata {
         // Nanosecond-precision mtime: with whole seconds only, a change made in
         // the same second as the caching scan would compare as "unchanged" and
         // be missed by cache validation. Only ever compared for equality.
@@ -342,6 +388,7 @@ pub fn get_dir_metadata(path: &Path) -> Option<DirMetadata> {
         // Negative atimes (pre-1970, or a filesystem returning garbage) clamp
         // to the epoch so age arithmetic stays in unsigned range.
         atime: stat_buf.st_atime.max(0) as u64,
+        mtime_secs: stat_buf.st_mtime.max(0) as u64,
     })
 }
 

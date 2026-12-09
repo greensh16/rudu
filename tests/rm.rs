@@ -10,6 +10,8 @@ use tempfile::TempDir;
 
 fn rudu(args: &[&str], cwd: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rudu"))
+        // Hermetic: never pick up the developer's own ~/.rudu.toml.
+        .env("RUDU_CONFIG", "")
         .args(args)
         .current_dir(cwd)
         .output()

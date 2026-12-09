@@ -19,7 +19,8 @@ rudu rm --yes --min-size 1GB --exclude keep /data/tmp  # big files, never under 
 
 **Without filters**, each PATH is removed entirely, the same as `rm -rf PATH`.
 
-**With `--older-than DAYS`, `--min-size SIZE` or `--max-size SIZE`**, only
+**With `--older-than`, `--modified-before`, `--modified-since`, `--min-size`
+or `--max-size`**, only
 *files* (including symlinks, sockets and so on) that match every filter are
 removed. Directories are kept, and so are the PATHs themselves. Add
 `--remove-empty-dirs` to also remove directories that are empty afterwards.
@@ -27,7 +28,8 @@ removed. Directories are kept, and so are the PATHs themselves. Add
 | Flag | Effect |
 |------|--------|
 | `--yes` | Actually delete. |
-| `--older-than DAYS` | Only files not accessed for at least DAYS days. |
+| `--older-than DAYS` | Only files not accessed for at least DAYS days. `2w`, `3m` (90 days) and `1y` work too. |
+| `--modified-before TIME`, `--modified-since TIME` | Only files last modified before, or at or after, TIME: an age such as `7d` or `1y`, or a date such as `2025-01-01` (see [Filtering by modification time](modification-time.md)). A file whose mtime can't be read is never removed. |
 | `--min-size SIZE`, `--max-size SIZE` | Only files using at least or at most SIZE on disk. Units are as in [Filtering by size](size-filters.md). |
 | `--exclude PATTERN` | Never touch matching entries or anything beneath them. Patterns work as in [Excluding](excluding.md). |
 | `--remove-empty-dirs` | With filters: also remove directories left empty. A PATH itself is never removed. |

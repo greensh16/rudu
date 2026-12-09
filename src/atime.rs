@@ -303,6 +303,7 @@ mod tests {
             atime: Some(days_ago(age)),
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         }
     }
 
@@ -316,6 +317,7 @@ mod tests {
             atime: Some(days_ago(0)),
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         }
     }
 

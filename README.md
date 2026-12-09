@@ -27,6 +27,8 @@ rudu /project --exclude .git --output out.csv # exclude .git, export to CSV
 rudu /lustre --memory-limit 900 --no-cache    # HPC cluster with 1 GB job limit
 rudu /scratch/ab12 --older-than 100 --sort size  # what a 100-day purge will take
 rudu /project --min-size 10MB                 # hide anything under 10 MB
+rudu /g/data/ab12 --modified-before 1y --depth 2  # trees untouched for a year
+rudu /scratch/ab12 --preset hpc               # built-in preset: owners, access age, by size
 rudu /data --format json | jq .summary        # structured output
 rudu --report stocktake.html --source /g/data/gb02 /g/data/if69  # HTML stocktake
 rudu rm /scratch/ab12/old_run                 # dry run: what would be deleted
@@ -46,10 +48,13 @@ For every option, with examples, see the **[user guide](https://greensh16.github
 - **Flexible output** — terminal table, CSV, or JSON (`--format`, see the [JSON schema](https://greensh16.github.io/rudu/reference/json-schema.html))
 - **Owner & inode info** — `--show-owner`, `--show-inodes`
 - **Access-age reporting** — `--show-atime` shows how close data is to a scratch purge policy (NCI `/scratch`: 100 days); `--older-than`, `--purge-days`
+- **Modification-time filters** — `--modified-before` / `--modified-since` take ages (`7d`, `2w`, `3m`, `1y`) or dates (`2025-01-01`); a directory counts as modified when anything beneath it was
+- **Config file & presets** — persistent defaults and named presets in `~/.rudu.toml` (`rudu --init-config`), plus built-in `--preset hpc` / `--preset dev`
 - **HTML stocktake report** — `--report FILE --source PATH...` scans several data sources (e.g. NCI projects) and writes one self-contained page: storage, inodes, and access age per owner and per source, with an interactive chart and sortable table
-- **Parallel deletion** — `rudu rm PATH...` removes trees (or, with `--older-than`/`--min-size`/`--max-size`, only matching files) across all cores; a dry run unless `--yes`, never follows symlinks, never leaves the filesystem
+- **Parallel deletion** — `rudu rm PATH...` removes trees (or, with `--older-than`/`--modified-before`/`--min-size`/…, only matching files) across all cores; a dry run unless `--yes`, never follows symlinks, never leaves the filesystem
 - **Incremental caching** — skips unchanged subtrees on repeat scans; `--no-cache`, `--cache-ttl`
 - **Memory limiting** — `--memory-limit MB` for HPC/SLURM jobs; graceful degradation at 95 % of limit
+- **Keeps partial results** — Ctrl+C or a batch system's walltime `SIGTERM` still writes what was scanned, flagged partial; unreadable entries are counted and reported, and transient network-filesystem errors are retried
 - **Performance profiling** — `--profile` prints per-phase timing
 
 ---

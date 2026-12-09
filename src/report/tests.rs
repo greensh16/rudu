@@ -13,6 +13,7 @@ fn file(path: &str, size: u64, owner: &str, age_days: Option<u64>) -> FileEntry 
         atime: age_days.map(|d| NOW - d * DAY),
         at_risk_bytes: None,
         link_id: None,
+        mtime: None,
     }
 }
 
@@ -184,6 +185,7 @@ fn test_common_parent_only_when_shared() {
 fn test_hard_links_count_once_even_across_sources() {
     let linked = |path: &str| FileEntry {
         link_id: Some((1, 42)),
+        mtime: None,
         ..file(path, 1_000, "alice", Some(200))
     };
     let mut st = Stocktake::new(100, NOW);

@@ -1091,6 +1091,8 @@ fn test_older_than_filter_end_to_end() {
     let cache_dir = TempDir::new().unwrap();
     let run = |threshold: &str| {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_rudu"))
+            // Hermetic: never pick up the developer's own ~/.rudu.toml.
+            .env("RUDU_CONFIG", "")
             .arg(root)
             .args(["--older-than", threshold, "--no-cache"])
             .env("RUDU_CACHE_DIR", cache_dir.path())
@@ -1171,6 +1173,8 @@ fn run_rudu_csv(
     extra: &[&str],
 ) -> Vec<(String, u64)> {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_rudu"))
+        // Hermetic: never pick up the developer's own ~/.rudu.toml.
+        .env("RUDU_CONFIG", "")
         .arg(root)
         .args(["--no-cache", "--output"])
         .arg(out_path)
@@ -1274,6 +1278,8 @@ fn test_min_size_rejects_an_unparseable_threshold() {
     let temp_dir = TempDir::new().unwrap();
     let cache_dir = TempDir::new().unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_rudu"))
+        // Hermetic: never pick up the developer's own ~/.rudu.toml.
+        .env("RUDU_CONFIG", "")
         .arg(temp_dir.path())
         .args(["--no-cache", "--min-size", "10 flurbs"])
         .env("RUDU_CACHE_DIR", cache_dir.path())
@@ -1304,6 +1310,8 @@ fn test_report_writes_html_for_every_source() {
     let report = out.path().join("stocktake.html");
 
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_rudu"))
+        // Hermetic: never pick up the developer's own ~/.rudu.toml.
+        .env("RUDU_CONFIG", "")
         .args(["--no-cache", "--report"])
         .arg(&report)
         .arg("--source")
@@ -1353,6 +1361,8 @@ fn test_report_rejects_missing_source_before_scanning() {
     let out = TempDir::new().unwrap();
     let report = out.path().join("r.html");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_rudu"))
+        // Hermetic: never pick up the developer's own ~/.rudu.toml.
+        .env("RUDU_CONFIG", "")
         .args(["--no-cache", "--report"])
         .arg(&report)
         .args(["--source", "/definitely/not/a/real/dir"])
@@ -1370,6 +1380,8 @@ fn test_report_rejects_missing_source_before_scanning() {
 fn run_rudu(args: &[&std::ffi::OsStr]) -> String {
     let cache = TempDir::new().unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_rudu"))
+        // Hermetic: never pick up the developer's own ~/.rudu.toml.
+        .env("RUDU_CONFIG", "")
         .arg("--no-cache")
         .args(args)
         .env("RUDU_CACHE_DIR", cache.path())
