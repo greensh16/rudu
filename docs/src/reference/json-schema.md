@@ -28,7 +28,7 @@ warnings) goes to stderr, so stdout is always valid JSON.
 {
   "scan_info": {
     "schema_version": 1,
-    "rudu_version": "1.9.0",
+    "rudu_version": "1.9.1",
     "root": "/scratch/ab12/cold",
     "generated": "2026-10-03T06:59:39+00:00",
     "generated_unix": 1791010779,
@@ -111,7 +111,7 @@ warnings) goes to stderr, so stdout is always valid JSON.
 | `show_atime` | boolean | Whether the access-age fields are populated |
 | `purge_days` | integer \| null | The `--purge-days` threshold; `null` unless `show_atime` |
 | `show_mtime` | boolean | Whether the modification-time fields are populated (`--show-mtime`, or either `--modified-*` filter). *Since 1.8.0* |
-| `count_only` | boolean | `--count-only`: rows are directories only, `inodes` holds each one's recursive inode count, and sizes are `null`. *Since 1.9.0* |
+| `count_only` | boolean | `--count-only`: rows are directories only, `inodes` holds each one's recursive inode count, and sizes are `null`. *Since 1.9.1* |
 | `filters.depth` | integer \| null | `--depth` |
 | `filters.show_files` | boolean | `false` with `--no-files` (or the deprecated `--show-files false`) |
 | `filters.min_size` | integer \| null | `--min-size`, in bytes |
@@ -146,7 +146,7 @@ are `null` rather than empty strings.
 | Field | Type | Notes |
 |---|---|---|
 | `total_bytes` | integer \| null | Disk usage of the scan root — what `du -s` reports. `null` only with `count_only` |
-| `total_inodes` | integer | Only with `count_only`: inodes used by the root and everything beneath it — what `du --inodes -s` reports. *Since 1.9.0* |
+| `total_inodes` | integer | Only with `count_only`: inodes used by the root and everything beneath it — what `du --inodes -s` reports. *Since 1.9.1* |
 | `files` | integer | Leaf entries scanned (files, symlinks, special files) |
 | `dirs` | integer | Directories scanned, including the root |
 | `cache_hits` | integer | Directories restored from cache |
@@ -156,7 +156,7 @@ are `null` rather than empty strings.
 | `entries_shown` | integer | Length of `entries` |
 | `access_age` | object \| null | `null` unless `show_atime`; see below |
 | `errors` | object | Entries that could not be read; see below. *Since 1.8.0* |
-| `types` | `{ext, files, bytes}[]` \| null | `null` unless `--types`: bytes and files by extension, largest first, the 15 largest then `(other)`; files with no extension are `(none)`. Hard links counted once. *Since 1.9.0* |
+| `types` | `{ext, files, bytes}[]` \| null | `null` unless `--types`: bytes and files by extension, largest first, the 15 largest then `(other)`; files with no extension are `(none)`. Hard links counted once. *Since 1.9.1* |
 
 `access_age` is the same breakdown rudu prints to stderr with `--show-atime`:
 
@@ -181,7 +181,7 @@ missing from every total, so a non-zero `count` means the numbers are low:
 | `not_found` | integer | Entries that vanished between being listed and read — a tree changing under the scan |
 | `other` | integer | Any other I/O error |
 | `lstat_retries` | integer | Transient `lstat` failures that were retried (see [Running on HPC systems](../guide/hpc.md)), whether or not the retry succeeded |
-| `read_dir_retries` | integer | Directory listings retried after a transient failure. *Since 1.9.0* |
+| `read_dir_retries` | integer | Directory listings retried after a transient failure. *Since 1.9.1* |
 | `samples[]` | `{path, operation, kind, message}` | The first 20 errors. `operation` is `read_dir` or `lstat`; `kind` is `permission_denied`, `not_found` or `io` |
 
 ## Reading it
@@ -214,7 +214,7 @@ files = [e for e in doc["entries"] if e["entry_type"] == "FILE"]
 
 Within `schema_version` 1, fields may be **added** but are never removed,
 renamed, or retyped. Ignore fields you don't recognise. (The size fields became
-nullable in 1.9.0, but are `null` only in `--count-only` documents, which did
+nullable in 1.9.1, but are `null` only in `--count-only` documents, which did
 not exist before; every other document is unchanged.)
 
 `rudu diff` and `--compare` read these documents back; see

@@ -5,9 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.9.0] - 2026-12-09
+## [1.9.1] - 2026-12-09
 
-Theme: HPC operations (see `ROADMAP.md`, v1.9.0).
+The first release of this work. A `v1.9.0` tag was pushed against the 1.8.0
+code by mistake and its release workflow failed, so 1.9.0 was never published.
+
+Theme: HPC operations (see `ROADMAP.md`, v1.9.1).
 
 ### Features
 

@@ -1,4 +1,4 @@
-//! End-to-end tests for the v1.9.0 features. Each spawns the real binary with
+//! End-to-end tests for the v1.9.1 features. Each spawns the real binary with
 //! no config file and a private cache directory.
 
 use std::fs;

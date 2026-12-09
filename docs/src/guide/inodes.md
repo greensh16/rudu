@@ -1,6 +1,6 @@
 # Counting inodes
 
-*Since 1.9.0.*
+*Since 1.9.1.*
 
 Many sites limit the number of files a project may have, not just their size;
 NCI enforces inode quotas on `/g/data` and `/scratch`. To find where the

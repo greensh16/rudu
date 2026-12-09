@@ -1,18 +1,18 @@
 # rudu Roadmap — v1.8.0 → v2.1.0
 
-Current release: **v1.9.0**
+Current release: **v1.9.1**
 
 rudu is a `du` for shared HPC storage: metadata-only scans that are gentle on
 Lustre and NFS, numbers that match `du`, and static binaries that run on old
 enterprise Linux. The plan below keeps to that. It was revised after v1.8.0:
-v1.10.0 and v1.11.0 were folded into v1.9.0, the Interactive TUI moved to
+v1.10.0 and v1.11.0 were folded into v1.9.1, the Interactive TUI moved to
 v2.1.0 to build on the v2.0.0 library, and items that conflicted with those
 constraints were reshaped or dropped. Each change is explained under
 [What changed in this revision](#what-changed-in-this-revision).
 
 Each minor version has one theme. Patch releases (e.g. v1.9.x) carry bug fixes
 between minors. Breaking changes wait for v2.0.0 and are announced with
-deprecation warnings in v1.9.0 first.
+deprecation warnings in v1.9.1 first.
 
 **Ground rules for every release**, from lessons already paid for:
 
@@ -98,19 +98,19 @@ Every planned item shipped; see `CHANGELOG.md`.
 **Reliability**
 - **Structured error reporting** — unreadable entries are counted by kind, warned about on stderr, and reported in JSON `summary.errors`; before, they were silently dropped
 - **Graceful Ctrl+C, and `SIGTERM`** — partial results are written and flagged; exit status 130/143. `SIGTERM` covers batch jobs hitting walltime
-- **Network filesystem retry** — scoped down from the plan: transient `lstat` failures (`ETIMEDOUT`, `ESTALE`, `EINTR`, `EAGAIN`) are retried up to 3 times with 50/100/200 ms backoff. Directory listings are not retried, and nothing is configurable; configurable retries are planned for v1.9.0
+- **Network filesystem retry** — scoped down from the plan: transient `lstat` failures (`ETIMEDOUT`, `ESTALE`, `EINTR`, `EAGAIN`) are retried up to 3 times with 50/100/200 ms backoff. Directory listings are not retried, and nothing is configurable; configurable retries are planned for v1.9.1
 
 ---
 
-## v1.9.0 — HPC Operations
+## v1.9.1 — HPC Operations
 
 *Theme: the jobs HPC users actually run against quotas, purges and batch
 limits. Combines the useful parts of the former v1.10.0 and v1.11.0; the
 Interactive TUI, previously planned here, moved to
 [v2.1.0](#v210--interactive-tui).*
 
-**Status: released in v1.9.0** (see `CHANGELOG.md`,
-"1.9.0"). Two items changed during implementation; both are marked
+**Status: released in v1.9.1** (see `CHANGELOG.md`,
+"1.9.1"). Two items changed during implementation; both are marked
 below.
 
 ### Fixes and groundwork
@@ -172,7 +172,7 @@ below.
 
 ### Deprecations for v2.0.0
 
-Every flag that v2.0.0 changes prints a warning from v1.9.0 on, naming the
+Every flag that v2.0.0 changes prints a warning from v1.9.1 on, naming the
 replacement (see v2.0.0 below). The compatibility policy requires at least one
 minor release of warning.
 
@@ -193,7 +193,7 @@ cleaned of its historical quirks.*
 - **Decouple scanning from the CLI.** Today `scan_files_and_dirs` takes clap's
   `Args`, and the scan prints cache statistics and warnings with `eprintln!`.
   The library gets a `Scanner` builder (root, excludes, threads, cache,
-  memory limit), reports through a progress/event callback (the 1.9.0
+  memory limit), reports through a progress/event callback (the 1.9.1
   counters), and returns typed errors. No library code writes to stderr.
 - **Stable types**: `Scanner`, `ScanResult` (entries, totals, `partial`,
   `ScanErrors`), `Entry`, `Filters`, and the CSV/JSON row. Semver-guaranteed
@@ -204,7 +204,7 @@ cleaned of its historical quirks.*
   plugins (see below). JSON schema stays versioned; a v2 schema only if the
   breaking changes require it.
 
-### CLI breaking changes (warned in v1.9.0)
+### CLI breaking changes (warned in v1.9.1)
 
 Candidates, each to be confirmed when the deprecation lands:
 
@@ -229,7 +229,7 @@ Candidates, each to be confirmed when the deprecation lands:
 ## v2.1.0 — Interactive TUI
 
 *Theme: explore a large tree from a single scan, instead of re-running rudu
-with different `--depth` and filters.* Deferred from v1.9.0 so that it is
+with different `--depth` and filters.* Deferred from v1.9.1 so that it is
 built on the v2.0.0 library: it drives the `Scanner` and its progress
 events like any other consumer, instead of reaching into the CLI's internals,
 and it is the first real test of that API.
@@ -239,7 +239,7 @@ and it is the first real test of that API.
 - **Tree index**: a parent → children index over the entries a scan returns,
   like the cache's `children_index`. Part of the `rudu-core` API, since
   anything that walks results by directory needs it.
-- Scan progress comes from the v1.9.0 counters, through the library's event
+- Scan progress comes from the v1.9.1 counters, through the library's event
   callback.
 
 ### The TUI
@@ -294,18 +294,18 @@ Not scheduled; revisit when there is demand.
 
 | Former plan | Now | Why |
 |---|---|---|
-| v1.9.0 Interactive TUI | v2.1.0 | Built on the v2.0.0 library instead of CLI internals; HPC operations ship first |
-| v1.10.0 HPC operations | v1.9.0 | Moved up with the TUI deferred |
+| v1.9.1 Interactive TUI | v2.1.0 | Built on the v2.0.0 library instead of CLI internals; HPC operations ship first |
+| v1.10.0 HPC operations | v1.9.1 | Moved up with the TUI deferred |
 | v1.10.0 magic-number file types | Extension-based breakdown | Magic numbers mean opening every file |
 | v1.10.0 `--analyze-compression` | Under consideration | Reads all data; not a metadata tool's job |
 | v1.10.0 duplicate detection in scans | `rudu dupes` command | Reads data, so must be explicit and separate |
 | v1.10.0 cgroup limits (for containers) | `--memory-limit auto` | Slurm jobs are cgroups too: the main use |
 | v1.10.0 dynamic thread scaling | Dropped (was: semaphore on in-flight work) | The rayon pool can't be resized, and concurrency doesn't drive peak memory |
 | v1.10.0 NUMA pinning | Dropped | Scans wait on metadata servers, not memory bandwidth |
-| v1.11.0 configurable timeouts/retries | v1.9.0 `--retries` | Builds on the fixed retry shipped in 1.8.0 |
-| v1.11.0 `--stat-only` | v1.9.0 `--count-only` | rudu never reads blocks; the cost on Lustre is the `stat` |
+| v1.11.0 configurable timeouts/retries | v1.9.1 `--retries` | Builds on the fixed retry shipped in 1.8.0 |
+| v1.11.0 `--stat-only` | v1.9.1 `--count-only` | rudu never reads blocks; the cost on Lustre is the `stat` |
 | v1.11.0 per-mount thread limits | Dropped | Network filesystems are capped at 8 threads since 1.6.0 |
-| v1.11.0 `--watch` | v1.9.0 `rudu diff` | Polling can't see in-place growth; inotify doesn't work across Lustre/NFS nodes |
+| v1.11.0 `--watch` | v1.9.1 `rudu diff` | Polling can't see in-place growth; inotify doesn't work across Lustre/NFS nodes |
 | v1.11.0 `.so` plugins | Dropped; JSON + library instead | Static musl binaries can't `dlopen`; Rust has no stable ABI |
 | v2.0.0 `rudu-lib` | `rudu-core` + decoupled `Scanner` | The real work is separating the scan from clap `Args` and stderr |
 | v2.0.0 native Windows | Not planned | The Unix-only syscalls are the safety model, not a detail |
@@ -322,7 +322,7 @@ Not scheduled; revisit when there is demand.
 | v1.6.0 | `proptest` (dev) |
 | v1.7.0 | none |
 | v1.8.0 | `toml` |
-| v1.9.0 | a hash crate for `rudu dupes` |
+| v1.9.1 | a hash crate for `rudu dupes` |
 | v2.0.0 | none planned; workspace split |
 | v2.1.0 | `ratatui`, `crossterm` (feature `tui`, default on) |
 
@@ -333,5 +333,5 @@ Not scheduled; revisit when there is demand.
 - **Patch releases** (v1.x.y): backwards-compatible bug fixes only.
 - **Minor releases** (v1.x.0): new features; all v1.4.x CLI options remain valid through v1.x, and options added since keep their meaning. That covers `--profile` (performance timing, since v1.3.0) and `--older-than` (access age, since v1.5.0), which is why new features use new flag names.
 - **Output formats**: CSV columns are only ever appended and JSON fields only added within a `schema_version`; ignore fields you don't recognise.
-- **v2.0.0**: breaking changes are permitted. Each is preceded by a deprecation warning for at least one minor release (v1.9.0), and a migration guide ships with the release.
+- **v2.0.0**: breaking changes are permitted. Each is preceded by a deprecation warning for at least one minor release (v1.9.1), and a migration guide ships with the release.
 - **Cache files**: tied to the exact rudu version that wrote them. Any upgrade discards old caches and rescans once, so cache format changes never need a migration.
