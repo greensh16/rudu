@@ -18,7 +18,7 @@
 //! - [`clap`] for argument parsing and help generation
 
 use crate::thread_pool::ThreadPoolStrategy;
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 /// Command-line arguments for the `rudu` disk usage calculator.
@@ -26,8 +26,18 @@ use std::path::PathBuf;
 /// This struct defines all available command-line options and flags
 /// for controlling the behavior of the file system scan and output formatting.
 #[derive(Parser, Debug, Clone)]
-#[command(name = "rudu", author = "Sam Green", version = env!("CARGO_PKG_VERSION"), about)]
+#[command(
+    name = "rudu",
+    author = "Sam Green",
+    version = env!("CARGO_PKG_VERSION"),
+    about,
+    args_conflicts_with_subcommands = true
+)]
 pub struct Args {
+    /// Subcommand; `None` is the usual disk-usage scan.
+    #[command(subcommand)]
+    pub command: Option<Command>,
+
     /// Path to scan (defaults to current directory)
     #[arg(default_value = ".")]
     pub path: PathBuf,
@@ -208,6 +218,62 @@ impl Args {
     }
 }
 
+/// Subcommands. Scanning flags do not apply to them.
+#[derive(Subcommand, Debug, Clone)]
+pub enum Command {
+    /// Delete directory trees, or the files in them matching filters, in parallel
+    ///
+    /// A dry run unless --yes is given: it reports what would be removed and
+    /// deletes nothing. Without filters each PATH is removed entirely, like
+    /// `rm -rf`. With --older-than, --min-size or --max-size only matching
+    /// files are removed and directories are kept (see --remove-empty-dirs).
+    ///
+    /// Symlinks are removed, never followed, and the walk never crosses into
+    /// another filesystem. Access ages always come from a fresh lstat, never
+    /// the scan cache.
+    Rm(RmArgs),
+}
+
+/// Arguments of `rudu rm`.
+#[derive(clap::Args, Debug, Clone)]
+pub struct RmArgs {
+    /// Files or directories to remove (or to remove matching files from)
+    #[arg(required = true, value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Actually delete. Without it, nothing is removed
+    #[arg(long)]
+    pub yes: bool,
+
+    /// Only remove files not accessed for at least DAYS days
+    #[arg(long, value_name = "DAYS")]
+    pub older_than: Option<u64>,
+
+    /// Only remove files using at least SIZE on disk (e.g. 10MB, 1.5GiB)
+    #[arg(long, value_name = "SIZE", value_parser = crate::utils::parse_size)]
+    pub min_size: Option<u64>,
+
+    /// Only remove files using at most SIZE on disk
+    #[arg(long, value_name = "SIZE", value_parser = crate::utils::parse_size)]
+    pub max_size: Option<u64>,
+
+    /// Never remove entries with matching names, or anything beneath them
+    #[arg(long, value_name = "PATTERN", num_args = 1.., action = clap::ArgAction::Append)]
+    pub exclude: Vec<String>,
+
+    /// With filters: also remove directories left empty (never PATH itself)
+    #[arg(long)]
+    pub remove_empty_dirs: bool,
+
+    /// Print every path removed (or that would be) to stdout
+    #[arg(long)]
+    pub list: bool,
+
+    /// Number of threads (default: all cores; 8 on network filesystems)
+    #[arg(long, value_name = "N")]
+    pub threads: Option<usize>,
+}
+
 /// Output format selected by `--format` (see [`Args::output_format`]).
 #[derive(Copy, Clone, PartialEq, Eq, ValueEnum, Debug)]
 pub enum OutputFormat {
@@ -305,6 +371,33 @@ mod tests {
         assert!(!args.auto_exclude);
         assert_eq!(args.report, None);
         assert!(args.source.is_empty());
+        assert!(args.command.is_none());
+    }
+
+    #[test]
+    fn test_rm_subcommand_parsing() {
+        let args =
+            Args::try_parse_from(["rudu", "rm", "a", "b", "--yes", "--older-than", "100"]).unwrap();
+        let Some(Command::Rm(rm)) = args.command else {
+            panic!("expected rm");
+        };
+        assert_eq!(rm.paths, [PathBuf::from("a"), PathBuf::from("b")]);
+        assert!(rm.yes);
+        assert_eq!(rm.older_than, Some(100));
+
+        // Dry run by default.
+        let args = Args::try_parse_from(["rudu", "rm", "a"]).unwrap();
+        let Some(Command::Rm(rm)) = args.command else {
+            panic!("expected rm");
+        };
+        assert!(!rm.yes);
+
+        // Paths are required: `rm` never defaults to the current directory.
+        assert!(Args::try_parse_from(["rudu", "rm"]).is_err());
+        assert!(Args::try_parse_from(["rudu", "rm", "--yes"]).is_err());
+        // Scan flags and the subcommand do not mix.
+        assert!(Args::try_parse_from(["rudu", "--depth", "1", "rm", "a"]).is_err());
+        assert!(Args::try_parse_from(["rudu", "rm", "a", "--depth", "1"]).is_err());
     }
 
     #[test]

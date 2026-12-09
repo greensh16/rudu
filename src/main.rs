@@ -24,16 +24,16 @@
 //! - [`scan`] - file system traversal and size aggregation
 //! - [`utils`] - helpers for file metadata, ownership, and pattern matching
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 // All modules live in the library crate (src/lib.rs). Previously main.rs
 // declared its own copies of every module, compiling the whole tree twice
 // and giving the binary distinct copies of library statics.
 use rudu::atime;
-use rudu::cli::{Args, OutputFormat};
+use rudu::cli::{Args, Command, OutputFormat, RmArgs};
 use rudu::data::{EntryType, FileEntry};
 use rudu::filter::process_entries;
 use rudu::metrics::{
@@ -45,7 +45,7 @@ use rudu::utils::{
     AUTO_EXCLUDES, NETWORK_FS_THREADS, build_exclude_matcher, expand_exclude_patterns,
     network_fs_type, with_auto_excludes,
 };
-use rudu::{memory, output, report};
+use rudu::{memory, output, remove, report};
 
 /// Sets up the thread pool configuration based on CLI arguments.
 ///
@@ -66,18 +66,8 @@ fn setup_thread_pool(args: &Args, roots: &[&Path]) -> Result<()> {
     }
 
     if args.threads_strategy == ThreadPoolStrategy::Default
-        && let Some((root, fs)) = roots
-            .iter()
-            .find_map(|r| network_fs_type(r).map(|fs| (r, fs)))
+        && let Some(n) = network_fs_threads(roots)
     {
-        let n = num_cpus::get().min(NETWORK_FS_THREADS);
-        eprintln!(
-            "{} is on {}, a network filesystem: using {} threads to spare the \
-             metadata servers (--threads N to override)",
-            root.display(),
-            fs,
-            n
-        );
         configure_pool(ThreadPoolStrategy::Fixed, n)?;
         return Ok(());
     }
@@ -100,6 +90,104 @@ fn setup_thread_pool(args: &Args, roots: &[&Path]) -> Result<()> {
     };
 
     configure_pool(args.threads_strategy, n_threads)?;
+    Ok(())
+}
+
+/// The capped thread count if any root is on a network or parallel
+/// filesystem, saying so on stderr; `None` for local filesystems.
+fn network_fs_threads(roots: &[&Path]) -> Option<usize> {
+    let (root, fs) = roots
+        .iter()
+        .find_map(|r| network_fs_type(r).map(|fs| (r, fs)))?;
+    let n = num_cpus::get().min(NETWORK_FS_THREADS);
+    eprintln!(
+        "{} is on {}, a network filesystem: using {} threads to spare the \
+         metadata servers (--threads N to override)",
+        root.display(),
+        fs,
+        n
+    );
+    Some(n)
+}
+
+/// `rudu rm`: validates every path, then removes (or, without `--yes`,
+/// measures) them in parallel. See [`remove`] for the safety model.
+fn run_rm(rm: RmArgs) -> Result<()> {
+    remove::validate_roots(&rm.paths)?;
+
+    let roots: Vec<&Path> = rm.paths.iter().map(PathBuf::as_path).collect();
+    let threads = match rm.threads {
+        Some(0) => anyhow::bail!("--threads must be greater than 0"),
+        Some(n) => n,
+        None => network_fs_threads(&roots).unwrap_or_else(num_cpus::get),
+    };
+    // Built here rather than via setup_thread_pool: recursion is one level per
+    // directory, so the workers need deeper stacks than a scan does.
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .stack_size(remove::WORKER_STACK_SIZE)
+        .build_global()
+        .context("Failed to configure thread pool")?;
+    remove::raise_fd_limit();
+
+    let exclude = build_exclude_matcher(&expand_exclude_patterns(&rm.exclude))?;
+    let opts = remove::Options {
+        delete: rm.yes,
+        older_than: rm.older_than,
+        min_size: rm.min_size,
+        max_size: rm.max_size,
+        exclude,
+        remove_empty_dirs: rm.remove_empty_dirs,
+        now: atime::now_unix(),
+        // The spinner and --list would interleave on a terminal.
+        progress: !rm.list,
+    };
+    if rm.remove_empty_dirs && !opts.filtered() {
+        eprintln!(
+            "Note: --remove-empty-dirs has no effect without a filter; whole trees are removed."
+        );
+    }
+
+    let what = format!(
+        "{} {} {}",
+        if opts.filtered() {
+            "matching files under"
+        } else {
+            "everything under"
+        },
+        roots.len(),
+        if roots.len() == 1 { "path" } else { "paths" }
+    );
+    if opts.delete {
+        eprintln!("Removing {} with {} threads", what, threads);
+    } else {
+        eprintln!("Measuring {} (dry run) with {} threads", what, threads);
+    }
+
+    let start = std::time::Instant::now();
+    let mut stdout = std::io::BufWriter::new(std::io::stdout());
+    let list = rm
+        .list
+        .then_some(&mut stdout as &mut (dyn std::io::Write + Send));
+    let outcome = remove::run(&rm.paths, &opts, list);
+    drop(stdout);
+    eprint!(
+        "{}",
+        remove::render_summary(&outcome, &opts, start.elapsed())
+    );
+
+    if outcome.error_count > 0 {
+        anyhow::bail!(
+            "{} {} could not be {}",
+            outcome.error_count,
+            if outcome.error_count == 1 {
+                "entry"
+            } else {
+                "entries"
+            },
+            if opts.delete { "removed" } else { "checked" }
+        );
+    }
     Ok(())
 }
 
@@ -200,6 +288,9 @@ fn run_report(
 
 fn main() -> Result<()> {
     let mut args = Args::parse();
+    if let Some(Command::Rm(rm)) = args.command.take() {
+        return run_rm(rm);
+    }
     // Asking to filter by access age without asking to see it would print a
     // mysteriously short table, so --older-than turns the columns on.
     if args.older_than.is_some() {

@@ -1,47 +1,69 @@
-# rudu Roadmap — v1.5.0 → v2.0.0
+# rudu Roadmap — v1.6.0 → v2.0.0
 
-Current release: **v1.5.0**
+Current release: **v1.6.0**
 
-Each minor version below represents a focused release theme. Patch releases (e.g. v1.5.x) will carry bug fixes and small improvements between minors. Breaking changes are reserved for v2.0.0.
+Each minor version below represents a focused release theme. Patch releases (e.g. v1.6.x) will carry bug fixes and small improvements between minors. Breaking changes are reserved for v2.0.0.
 
----
-
-## v1.5.0 — Output Formats & Filtering
-
-*Theme: make rudu's output programmable and its input filters precise.*
-
-**Output**
-- `--format json` — structured JSON output with `scan_info`, `entries`, and `summary` blocks; schema documented in `docs/json-schema.md`
-- `--format csv` flag to complement the existing `--output file.csv` shorthand; both routes produce identical schemas
-
-**Filtering**
-- ~~`--min-size`~~ — **done**: human-friendly units (`10KB`, `100MB`, `5GiB`), decimal by default to match printed sizes; a display filter, so totals are unaffected
-- `--max-size` — the upper-bound counterpart, same unit parsing (`utils::parse_size`)
-- Size filters compose with `--exclude`, `--depth`, and `--show-files` — done for `--min-size`
-
-**Defaults & UX**
-- Smart auto-exclusions for common noise directories (`.git`, `node_modules`, `target`, `__pycache__`, etc.); opt out with `--no-auto-exclude`
-- Smart thread count: scales with detected directory size rather than always using all CPUs
-
-**Quality**
-- Property-based tests (`proptest`) for size parsing and filter edge cases
-- Performance regression tests added to CI; JSON output overhead target < 5% vs CSV
+Shipped work is summarised below; see `CHANGELOG.md` for details. Work that slipped from its planned release has been carried forward rather than deleted, so each theme below is shifted one minor version later than in the original plan.
 
 ---
 
-## v1.6.0 — Time Filtering & Configuration
+## Shipped
 
-*Theme: give users control over when things were last touched, and a place to save their preferences.*
+### v1.5.0 — Access Age & Size Filtering
 
-**Time-based filtering**
-- `--newer-than` / `--older-than` — relative (`7d`, `2w`, `3m`, `1y`) and absolute (`2025-01-01`) formats
-- `--modified-since` alias for `--newer-than` to match `find` conventions
+*Planned as "Output Formats & Filtering"; shipped with a different headline feature. The unshipped output and filtering items moved to v1.6.0.*
+
+- **Access-age reporting** for scratch purge policies — `--show-atime`, `--purge-days` (default 100, NCI `/scratch`), and `--older-than DAYS`. Directories report their oldest leaf and the bytes past the threshold; a summary by age band goes to stderr. *(Not in the original plan.)*
+- **`--min-size`** — human-friendly units (`10KB`, `100MB`, `5GiB`), decimal by default to match printed sizes; a display filter, so totals are unaffected. Composes with `--exclude`, `--depth`, and `--show-files`.
+- **Published to crates.io as `rudu-hpc`**; the command and library are still `rudu`. *(Not in the original plan.)*
+- `Args: Default`, so new flags no longer break every test and bench call site.
+
+### v1.5.1 — HPC Portability
+
+- **Static musl Linux binaries**, so releases run on older enterprise Linux (e.g. Gadi, glibc 2.28). The release job asserts no glibc dependency. *(Not in the original plan.)*
+
+### v1.6.0 — Reports, Output Formats & Filtering
+
+*Theme: make rudu's output programmable and shareable, and its input filters precise.*
+
+Every planned item shipped; see `CHANGELOG.md`.
+
+**Reports**
+- **`--report FILE --source [LABEL=]PATH...`** — scans several data sources and writes a self-contained HTML stocktake — storage, inodes, and access age per owner and per source
+- **Report totals deduplicate hard links by `(dev, ino)`** — across all sources and on cache-hit runs; report totals now match `du`
+
+**Output** *(carried from the v1.5.0 plan)*
+- **`--format json`** — `scan_info`, `entries`, and `summary` blocks; schema in `docs/json-schema.md`
+- **`--format csv`** — CSV to stdout or `--output`; one shared row conversion, so CSV and JSON cannot drift
+
+**Filtering** *(carried from the v1.5.0 plan)*
+- **`--max-size`** — same units as `--min-size`; together they select a size band
+
+**Defaults & UX** *(carried from the v1.5.0 plan)*
+- **Auto-exclusions for common noise directories** — as opt-in `--auto-exclude` rather than the planned default-on with `--no-auto-exclude`: excluded data is not counted, so a default would silently break `du`-matching totals, and on shared storage a `target` directory can be real data
+- **Smart thread count** — by filesystem type rather than the planned size-based pre-scan: on network/parallel filesystems (Lustre, NFS, GPFS, …) the default is capped at 8 threads to spare shared metadata servers; local filesystems keep all cores; `--threads` always wins
+
+**Quality** *(carried from the v1.5.0 plan)*
+- **Property-based tests (`proptest`)** — `parse_size` and the display filters
+- **Performance regression tests in CI** — `perf` job on PRs compares release builds of the PR and its base (`scripts/perf_check.py`); JSON output measured within ±1% of CSV (target < 5%)
+
+---
+
+## v1.7.0 — Modification-Time Filtering & Configuration
+
+*Theme: give users control over when things were last changed, and a place to save their preferences.*
+
+**Modification-time filtering**
+- `--older-than` already exists and means **access** age in whole days (v1.5.0); it keeps that meaning. Modification time gets its own flags:
+- `--modified-before` / `--modified-since` — relative (`7d`, `2w`, `3m`, `1y`) and absolute (`2025-01-01`) formats, matching `find` conventions
+- Consider accepting the same relative formats in `--older-than` (`100d`, `3m`) alongside bare day counts, which must keep working
 - Timestamps surfaced in JSON output
 
 **Configuration file**
-- `~/.rudu.toml` — persistent defaults and named profiles
+- `~/.rudu.toml` — persistent defaults and named presets
 - `rudu --init-config` to generate a commented starter file
-- `--profile hpc` / `--profile dev` to activate a named profile
+- `--preset hpc` / `--preset dev` to activate a named preset (`--profile` is taken: it enables performance timing)
 - CLI flags always override the config file
 
 **Reliability**
@@ -51,7 +73,7 @@ Each minor version below represents a focused release theme. Patch releases (e.g
 
 ---
 
-## v1.7.0 — Interactive TUI
+## v1.8.0 — Interactive TUI
 
 *Theme: explore large directory trees without running rudu repeatedly.*
 
@@ -66,7 +88,7 @@ Each minor version below represents a focused release theme. Patch releases (e.g
 
 ---
 
-## v1.8.0 — Analysis & Advanced Memory
+## v1.9.0 — Analysis & Advanced Memory
 
 *Theme: answer "what is taking up space and can I recover any of it?" without leaving rudu.*
 
@@ -78,11 +100,11 @@ Each minor version below represents a focused release theme. Patch releases (e.g
 **Advanced memory management**
 - Container-aware limits: reads `cgroup` memory limits on Linux so `--memory-limit` defaults sensibly inside Docker/Kubernetes
 - NUMA-aware thread pool: pins worker threads to local NUMA nodes when available
-- Dynamic thread scaling: sheds threads when memory pressure rises above 80% of limit
+- Dynamic thread scaling: sheds threads when memory pressure rises above 80% of limit. (Today, `--memory-limit` disables caching at 95% and stops at 100%, but the thread count is fixed at startup.)
 
 ---
 
-## v1.9.0 — Network Filesystems & Watch Mode
+## v1.10.0 — Network Filesystems & Watch Mode
 
 *Theme: extend rudu to filesystems that are slow, remote, or changing.*
 
@@ -112,12 +134,13 @@ Each minor version below represents a focused release theme. Patch releases (e.g
 - Minimum supported Rust edition bumped
 
 **Library crate**
+- Starting point: `src/lib.rs` already exposes every module as `use rudu::…`, but with no stability guarantees
 - `rudu` is split into `rudu-cli` (the binary) and `rudu-lib` (the library crate, published separately)
 - `rudu-lib` exposes a stable public API: `Scanner`, `ScanResult`, `FilterSet`, `OutputRenderer`
 - Full documentation and examples for embedding rudu in other tools
 
 **Plugin API stabilisation**
-- The `rudu_plugin` trait from v1.9.0 is stabilised and semver-guaranteed from v2.0.0 onward
+- The `rudu_plugin` trait from v1.10.0 is stabilised and semver-guaranteed from v2.0.0 onward
 
 **Platform parity**
 - Windows promoted to first-class: RSS monitoring, block-size calculation, and owner lookup all implemented natively (no WSL requirement)
@@ -125,6 +148,7 @@ Each minor version below represents a focused release theme. Patch releases (e.g
 
 **Cloud storage (experimental)**
 - `--source s3://bucket/prefix` and `--source gs://bucket/prefix` list object sizes from S3 and GCS without downloading data; requires optional `rudu-cloud` feature flag
+- Builds on the `--source` flag from v1.6.0 reports, which today accepts only local directories: `parse_source` must recognise a URL scheme before trying the `LABEL=PATH` form, so a cloud source can sit in the same stocktake as `/g/data` projects
 
 ---
 
@@ -132,11 +156,12 @@ Each minor version below represents a focused release theme. Patch releases (e.g
 
 | Version | New dependencies |
 |---------|-----------------|
-| v1.5.0 | `proptest`, `regex` |
-| v1.6.0 | `toml`, `chrono` |
-| v1.7.0 | `ratatui`, `crossterm` (feature-gated) |
-| v1.8.0 | `sha2`, `flate2` |
-| v1.9.0 | `notify` (watch mode) |
+| v1.5.0 | none (`chrono` was already a dependency) |
+| v1.6.0 | `proptest` (dev) — added |
+| v1.7.0 | `toml` |
+| v1.8.0 | `ratatui`, `crossterm` (feature-gated) |
+| v1.9.0 | `sha2`, `flate2` |
+| v1.10.0 | `notify` (watch mode) |
 | v2.0.0 | `rudu-lib` split; optional `aws-sdk-s3`, `google-cloud-storage` |
 
 ---
@@ -144,6 +169,6 @@ Each minor version below represents a focused release theme. Patch releases (e.g
 ## Compatibility Policy
 
 - **Patch releases** (v1.x.y): backwards-compatible bug fixes only.
-- **Minor releases** (v1.x.0): new features; all v1.4.x CLI options remain valid through v1.x.
+- **Minor releases** (v1.x.0): new features; all v1.4.x CLI options remain valid through v1.x, and options added since keep their meaning. That covers `--profile` (performance timing, since v1.3.0) and `--older-than` (access age, since v1.5.0), which is why planned features use new flag names.
 - **v2.0.0**: breaking changes are permitted. A migration guide and a deprecation period of at least one minor release will precede any removal.
 - **Cache files**: on-disk cache format is stable within a major version. v2.0.0 will ship a cache migration path.

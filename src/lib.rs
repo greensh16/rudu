@@ -17,6 +17,7 @@
 //! - [`cli`]: Command-line interface definitions
 //! - [`filter`]: Display filters applied after the scan (`--depth`, `--min-size`, …)
 //! - [`output`]: Modular output formatters (terminal, CSV)
+//! - [`remove`]: Parallel deletion (`rudu rm`)
 //! - [`report`]: Multi-source HTML stocktake report (`--report`)
 //! - [`scan`]: File system scanning functionality
 //! - [`thread_pool`]: Thread pool configuration strategies for performance optimization
@@ -30,6 +31,7 @@ pub mod filter;
 pub mod memory;
 pub mod metrics;
 pub mod output;
+pub mod remove;
 pub mod report;
 pub mod scan;
 pub mod thread_pool;

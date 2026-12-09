@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Features
+
+#### `rudu rm`: parallel deletion
+- `rudu rm PATH...` deletes directory trees in parallel, a faster `rm -rf` for
+  trees of millions of files. With `--older-than DAYS`, `--min-size`, or
+  `--max-size` it removes only matching files instead, keeping directories
+  (`--remove-empty-dirs` to prune emptied ones) and the PATHs themselves.
+- **A dry run unless `--yes`**: it reports the files, directories, and bytes
+  that would go, and `--list` prints them.
+- Safety: refuses `/`, `.`, `..`, and overlapping paths up front; never follows
+  symlinks; works relative to open directory descriptors (`openat` with
+  `O_NOFOLLOW`, `unlinkat`), so a directory swapped for a symlink mid-run cannot
+  redirect it; never crosses filesystems; `--exclude` protects entries and
+  their ancestors. Access ages come from a fresh `lstat`, never the cache,
+  since cached atimes over-state age.
+- Unfiltered real runs skip the per-file `stat`, which on Lustre costs an
+  object-server round trip; they report counts but not bytes. About 1.8× faster
+  than `rm -rf` on 200k files on local APFS; parallel filesystems should gain more.
+
 ## [1.6.0] - 2026-10-04
 
 ### Features

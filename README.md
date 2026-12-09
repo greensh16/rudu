@@ -29,6 +29,9 @@ rudu /scratch/ab12 --older-than 100 --sort size  # what a 100-day purge will tak
 rudu /project --min-size 10MB                 # hide anything under 10 MB
 rudu /data --format json | jq .summary        # structured output
 rudu --report stocktake.html --source /g/data/gb02 /g/data/if69  # HTML stocktake
+rudu rm /scratch/ab12/old_run                 # dry run: what would be deleted
+rudu rm --yes /scratch/ab12/old_run           # parallel rm -rf
+rudu rm --yes --older-than 90 /scratch/ab12   # delete only files unread for 90+ days
 ```
 
 For the full options reference and annotated examples, see [docs/basic-usage.md](docs/basic-usage.md).
@@ -44,6 +47,7 @@ For the full options reference and annotated examples, see [docs/basic-usage.md]
 - **Owner & inode info** — `--show-owner`, `--show-inodes`
 - **Access-age reporting** — `--show-atime` shows how close data is to a scratch purge policy (NCI `/scratch`: 100 days); `--older-than`, `--purge-days`
 - **HTML stocktake report** — `--report FILE --source PATH...` scans several data sources (e.g. NCI projects) and writes one self-contained page: storage, inodes, and access age per owner and per source, with an interactive chart and sortable table
+- **Parallel deletion** — `rudu rm PATH...` removes trees (or, with `--older-than`/`--min-size`/`--max-size`, only matching files) across all cores; a dry run unless `--yes`, never follows symlinks, never leaves the filesystem
 - **Incremental caching** — skips unchanged subtrees on repeat scans; `--no-cache`, `--cache-ttl`
 - **Memory limiting** — `--memory-limit MB` for HPC/SLURM jobs; graceful degradation at 95 % of limit
 - **Performance profiling** — `--profile` prints per-phase timing

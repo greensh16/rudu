@@ -438,6 +438,48 @@ adds `atime`, `atime_unix`, `age_days`, and `at_risk_bytes` columns.
 - **Running `rudu` does not protect data.** Walking a tree updates *directory*
   access times, not file ones, and scratch policies purge on file atime.
 
+### Deleting Data (`rudu rm`)
+
+`rudu rm` deletes in parallel. It is a **dry run unless `--yes` is given**:
+without it, the same walk runs, but it only counts and lists what would go.
+
+```bash
+rudu rm /scratch/ab12/old_run                          # how much would go?
+rudu rm --yes /scratch/ab12/old_run                    # remove it all (parallel rm -rf)
+rudu rm --list --older-than 90 /scratch/ab12 > doomed  # review a purge first...
+rudu rm --yes --older-than 90 /scratch/ab12            # ...then do it
+rudu rm --yes --min-size 1GB --exclude keep /data/tmp  # large files, but never under keep/
+```
+
+- **Without filters** each PATH is removed entirely, like `rm -rf`.
+- **With `--older-than DAYS`, `--min-size`, or `--max-size`** only *files*
+  (and symlinks, sockets, …) matching every filter are removed. Directories stay;
+  add `--remove-empty-dirs` to also remove directories that are empty afterwards.
+  The PATHs themselves are never removed in this mode.
+- `--exclude PATTERN` keeps matching entries and everything beneath them (same
+  patterns as for scanning). `--list` prints each path to stdout; the summary
+  goes to stderr. `--threads N` as for scanning: all cores by default, 8 on
+  network filesystems.
+
+Safety rails:
+
+- `/`, `.`, `..`, missing paths, and overlapping paths (`a` and `a/b`) are
+  refused before anything is deleted.
+- Symlinks are removed, never followed — including a symlink given as PATH.
+  The walk uses `openat`/`unlinkat` relative to open directories, so a directory
+  swapped for a symlink mid-run cannot redirect deletion elsewhere.
+- The walk never crosses into another filesystem; mount points are skipped and reported.
+- Access ages always come from a fresh `lstat`, **never the scan cache** — a
+  cached age can be older than the truth, which is fine for a report but not
+  for deciding what to delete. Note that access ages are only as good as the
+  filesystem's atime updates (see *Accuracy caveats* above).
+- Errors (e.g. permission denied) are reported and the rest continues; the
+  exit status is non-zero if anything could not be removed.
+
+A real run without filters does not `stat` each file (the directory entry's
+type is enough to unlink it), which saves an object-server round trip per file
+on Lustre; it therefore reports counts but not bytes freed. The dry run reports bytes.
+
 ## Cross-Platform Notes
 
 ### Supported Platforms
