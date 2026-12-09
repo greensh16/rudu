@@ -30,13 +30,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        # macos-latest rather than a pinned version: GitHub retires pinned
+        # macOS images (macos-14 went, failing every run with "configuration
+        # not supported"), and nothing here depends on a specific release.
+        os: [ubuntu-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
@@ -54,6 +59,13 @@ jobs:
       # Covers unit, integration, and doc tests in one invocation.
       - name: Test
         run: cargo test --verbose
+
+      # The lint job runs on Linux, so code under
+      # `#[cfg(not(target_os = "linux"))]` (e.g. the macOS errno accessor in
+      # src/remove.rs) would otherwise compile here but never be linted.
+      - name: Clippy (macOS-only code)
+        if: runner.os == 'macOS'
+        run: cargo clippy --all-targets -- -D warnings
 
   # ── Format, lint, docs ───────────────────────────────────────────────────────
   # Platform-independent, so run once rather than per-OS.
@@ -88,12 +100,17 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
       # Release Linux assets are statically linked musl builds, so that they run
-      # on old enterprise Linux (HPC systems lag years behind). Type-check that
-      # target here so a musl-breaking change fails a PR rather than a release.
-      - name: Check the musl target still builds
+      # on old enterprise Linux (HPC systems lag years behind). Lint both musl
+      # targets here so a musl-breaking change fails a PR rather than a release.
+      # Both, because libc's stat fields differ between them (`st_nlink` is u64
+      # on x86_64 but u32 on aarch64), and src/utils.rs and src/remove.rs cast
+      # them. Clippy rather than check, so a cast that is redundant on one of
+      # them fails too. No linker is needed to lint a cross target.
+      - name: Lint the musl targets
         run: |
-          rustup target add x86_64-unknown-linux-musl
-          cargo check --target x86_64-unknown-linux-musl --all-targets
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          cargo clippy --target x86_64-unknown-linux-musl --all-targets -- -D warnings
+          cargo clippy --target aarch64-unknown-linux-musl --all-targets -- -D warnings
 
   # ── Performance ──────────────────────────────────────────────────────────────
   # Times the PR's release build against its base branch's on the same runner,

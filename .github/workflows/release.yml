@@ -80,13 +80,18 @@ jobs:
             target: x86_64-unknown-linux-gnu
             artifact: rudu-linux-x86_64-gnu
 
-          - os: macos-14
+          # macos-latest, not a pinned image: pinned macOS runners get retired
+          # (macos-14 did) and then fail every job outright. The binary's
+          # minimum macOS is rustc's deployment target (11.0 on arm64), not
+          # the runner's version, so the image moving on does not change who
+          # can run it.
+          - os: macos-latest
             target: aarch64-apple-darwin
             artifact: rudu-macos-arm64
 
-          # An Intel macOS build (x86_64-apple-darwin on the macos-13 runner)
-          # would slot in here, at the cost of blocking every binary in the
-          # release if that runner image is retired.
+          # An Intel macOS build would slot in here as x86_64-apple-darwin,
+          # cross-compiled on this same arm64 runner (Apple's toolchain links
+          # both architectures); the Intel runner images are being retired.
 
     steps:
       - uses: actions/checkout@v4
@@ -123,6 +128,34 @@ jobs:
             exit 1
           fi
           echo "OK: statically linked, no glibc dependency"
+
+      # Exercise the exact binary being published (optimized, stripped, and
+      # for musl statically linked) rather than trusting the debug-build tests:
+      # a scan must succeed, `rudu rm` without --yes must delete nothing, and
+      # with --yes it must delete. aarch64-musl is skipped: an x86_64 runner
+      # cannot execute it.
+      - name: Smoke-test the release binary
+        if: matrix.target != 'aarch64-unknown-linux-musl'
+        run: |
+          bin="$PWD/target/${{ matrix.target }}/release/rudu"
+          "$bin" --version
+          t=$(mktemp -d)
+          mkdir -p "$t/tree/sub"
+          echo a > "$t/tree/a.txt"
+          echo b > "$t/tree/sub/b.txt"
+          ln -s "$t/tree/a.txt" "$t/tree/sub/link"
+          "$bin" "$t/tree" --no-cache > /dev/null
+          "$bin" rm "$t/tree"
+          if [ ! -f "$t/tree/sub/b.txt" ]; then
+            echo "::error::rudu rm deleted files without --yes"
+            exit 1
+          fi
+          "$bin" rm --yes "$t/tree"
+          if [ -e "$t/tree" ]; then
+            echo "::error::rudu rm --yes left the tree in place"
+            exit 1
+          fi
+          echo "OK: scan, rm dry run, and rm --yes behave"
 
       - name: Stage binary
         run: |
