@@ -965,7 +965,7 @@ checksum = "323c417e1d9665a65b263ec744ba09030cfb277e9daa0b018a4ab62e57bc8189"
 
 [[package]]
 name = "rudu-hpc"
-version = "1.8.0"
+version = "1.9.1"
 dependencies = [
  "anyhow",
  "bincode",

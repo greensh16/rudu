@@ -22,7 +22,7 @@ connection, so you can copy it off the cluster or email it.
 - A per-owner chart that can show storage or inodes, coloured by source or by
   access age, with a search box.
 - The 20 file types (by extension) using the most space, across all sources.
-  Judged by name only; no file is opened. *Since 1.9.0.*
+  Judged by name only; no file is opened. *Since 1.9.1.*
 - A sortable table with every owner and source.
 
 ## Sources

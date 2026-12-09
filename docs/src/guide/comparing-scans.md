@@ -1,6 +1,6 @@
 # Comparing scans over time
 
-*Since 1.9.0.*
+*Since 1.9.1.*
 
 "What filled up the project since last week?" Save a JSON scan now, another
 later, and compare them:

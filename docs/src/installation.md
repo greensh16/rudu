@@ -84,7 +84,7 @@ is needed, because the repository configures `rust-lld` as the linker.
 
 ```console
 $ rudu --version
-rudu 1.8.0
+rudu 1.9.1
 $ rudu --help
 ```
 

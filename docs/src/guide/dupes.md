@@ -1,6 +1,6 @@
 # Finding duplicate files
 
-*Since 1.9.0.*
+*Since 1.9.1.*
 
 `rudu dupes` finds files with identical contents under different names, in
 one tree or across several:
