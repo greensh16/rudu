@@ -1,10 +1,10 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH rudu-rm 1  "rudu-rm 1.7.0" 
+.TH rudu-rm 1  "rudu-rm 1.8.0" 
 .SH NAME
 rudu\-rm \- Delete directory trees, or the files in them matching filters, in parallel
 .SH SYNOPSIS
-\fBrudu rm\fR [\fB\-\-yes\fR] [\fB\-\-older\-than\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-exclude\fR] [\fB\-\-remove\-empty\-dirs\fR] [\fB\-\-list\fR] [\fB\-\-threads\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPATH\fR> 
+\fBrudu rm\fR [\fB\-\-yes\fR] [\fB\-\-older\-than\fR] [\fB\-\-modified\-before\fR] [\fB\-\-modified\-since\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-exclude\fR] [\fB\-\-remove\-empty\-dirs\fR] [\fB\-\-list\fR] [\fB\-\-threads\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIPATH\fR> 
 .SH DESCRIPTION
 Delete directory trees, or the files in them matching filters, in parallel
 .PP
@@ -17,7 +17,13 @@ Symlinks are removed, never followed, and the walk never crosses into another fi
 Actually delete. Without it, nothing is removed
 .TP
 \fB\-\-older\-than\fR \fI<DAYS>\fR
-Only remove files not accessed for at least DAYS days
+Only remove files not accessed for at least DAYS days (or 2w, 3m, 1y)
+.TP
+\fB\-\-modified\-before\fR \fI<TIME>\fR
+Only remove files last modified before TIME (7d, 3m, 2025\-01\-01, …)
+.TP
+\fB\-\-modified\-since\fR \fI<TIME>\fR
+Only remove files modified at or after TIME
 .TP
 \fB\-\-min\-size\fR \fI<SIZE>\fR
 Only remove files using at least SIZE on disk (e.g. 10MB, 1.5GiB)
@@ -43,7 +49,7 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 <\fIPATH\fR>
 Files or directories to remove (or to remove matching files from)
 .SH VERSION
-v1.7.0
+v1.8.0
 .SH EXAMPLES
 .TP
 \fBrudu rm /scratch/ab12/old_run\fR
@@ -54,6 +60,9 @@ Delete the tree in parallel, like rm \-rf.
 .TP
 \fBrudu rm \-\-yes \-\-older\-than 90 \-\-remove\-empty\-dirs /scratch/ab12\fR
 Delete only files not accessed for 90 days or more, then any directories left empty.
+.TP
+\fBrudu rm \-\-list \-\-modified\-before 2y /scratch/ab12/runs\fR
+Dry run: list files not modified for two years.
 .SH SEE ALSO
 \fBdu\fR(1), \fBrm\fR(1)
 .PP

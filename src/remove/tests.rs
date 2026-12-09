@@ -7,6 +7,8 @@ fn opts(delete: bool) -> Options {
     Options {
         delete,
         older_than: None,
+        modified_before: None,
+        modified_since: None,
         min_size: None,
         max_size: None,
         exclude: GlobSet::empty(),
@@ -80,6 +82,46 @@ fn a_single_file_root_is_removed() {
     assert_eq!((out.files, out.dirs), (1, 0));
     assert!(!file.exists());
     assert!(root.join("big.bin").exists());
+}
+
+/// Backdates a file's mtime. Unlike atime, mtime is not reset by Spotlight, so
+/// this is safe on macOS too.
+fn set_mtime_days_ago(path: &Path, days: u64) {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+#[test]
+fn modified_before_removes_only_files_untouched_since() {
+    let (_tmp, root) = tree();
+    set_mtime_days_ago(&root.join("a.txt"), 400);
+    set_mtime_days_ago(&root.join("sub/deeper/c.txt"), 400);
+    let now = atime::now_unix();
+    let o = Options {
+        modified_before: Some(now - 365 * 86_400),
+        ..opts(true)
+    };
+    let out = run(std::slice::from_ref(&root), &o, None);
+    assert_eq!((out.files, out.dirs), (2, 0));
+    assert!(!root.join("a.txt").exists());
+    assert!(!root.join("sub/deeper/c.txt").exists());
+    assert!(root.join("big.bin").exists());
+    assert!(root.join("sub/b.txt").exists());
+
+    // The complement: modified within the year.
+    let (_tmp, root) = tree();
+    set_mtime_days_ago(&root.join("a.txt"), 400);
+    let o = Options {
+        modified_since: Some(now - 365 * 86_400),
+        ..opts(false)
+    };
+    let out = run(std::slice::from_ref(&root), &o, None);
+    assert_eq!((out.files, out.not_matched), (3, 1));
 }
 
 #[test]

@@ -14,6 +14,7 @@ use super::csv::row;
 use crate::atime::AgeSummary;
 use crate::cli::Args;
 use crate::data::FileEntry;
+use crate::scan::ScanErrors;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde::ser::{SerializeSeq, Serializer};
@@ -32,14 +33,26 @@ pub struct ScanTotals {
     pub dirs: u64,
     pub cache_hits: u64,
     pub cache_total: u64,
-    /// The scan was cut short by `--memory-limit`; totals are a lower bound.
+    /// The scan was cut short (by `--memory-limit` or an interrupt); totals
+    /// are a lower bound.
     pub partial: bool,
+    /// The scan was stopped by Ctrl+C or `SIGTERM`.
+    pub interrupted: bool,
 }
 
 /// Everything the JSON document needs beyond the rows themselves.
 pub struct JsonContext<'a> {
     pub totals: &'a ScanTotals,
     pub age_summary: Option<&'a AgeSummary>,
+    /// Entries that could not be read.
+    pub errors: &'a ScanErrors,
+}
+
+/// A `--modified-*` bound: as given, and resolved to a Unix time.
+#[derive(Serialize)]
+struct TimeBound<'a> {
+    spec: &'a str,
+    unix: u64,
 }
 
 #[derive(Serialize)]
@@ -49,6 +62,8 @@ struct Filters<'a> {
     min_size: Option<u64>,
     max_size: Option<u64>,
     older_than: Option<u64>,
+    modified_before: Option<TimeBound<'a>>,
+    modified_since: Option<TimeBound<'a>>,
     exclude: &'a [String],
 }
 
@@ -61,6 +76,7 @@ struct ScanInfo<'a> {
     generated_unix: u64,
     show_atime: bool,
     purge_days: Option<u64>,
+    show_mtime: bool,
     filters: Filters<'a>,
 }
 
@@ -70,6 +86,7 @@ struct Summary<'a> {
     totals: &'a ScanTotals,
     entries_shown: usize,
     access_age: Option<&'a AgeSummary>,
+    errors: &'a ScanErrors,
 }
 
 /// Serialises rows lazily, converting each [`FileEntry`] as it is written.
@@ -112,12 +129,21 @@ pub fn render(entries: &[FileEntry], args: &Args, now: u64, ctx: &JsonContext) -
             generated_unix: now,
             show_atime: args.show_atime,
             purge_days: args.show_atime.then_some(args.purge_days),
+            show_mtime: args.show_mtime,
             filters: Filters {
                 depth: args.depth,
                 show_files: args.show_files,
                 min_size: args.min_size,
                 max_size: args.max_size,
                 older_than: args.older_than,
+                modified_before: args.modified_before.as_ref().map(|t| TimeBound {
+                    spec: t.as_str(),
+                    unix: t.cutoff(now),
+                }),
+                modified_since: args.modified_since.as_ref().map(|t| TimeBound {
+                    spec: t.as_str(),
+                    unix: t.cutoff(now),
+                }),
                 exclude: &args.exclude,
             },
         },
@@ -126,6 +152,7 @@ pub fn render(entries: &[FileEntry], args: &Args, now: u64, ctx: &JsonContext) -
             totals: ctx.totals,
             entries_shown: entries.len(),
             access_age: ctx.age_summary,
+            errors: ctx.errors,
         },
     };
 

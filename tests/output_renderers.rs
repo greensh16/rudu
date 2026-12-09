@@ -20,6 +20,7 @@ fn make_test_entries() -> Vec<FileEntry> {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
         FileEntry {
             path: PathBuf::from("/test/file1.txt"),
@@ -30,6 +31,7 @@ fn make_test_entries() -> Vec<FileEntry> {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
     ]
 }
@@ -121,6 +123,7 @@ fn test_csv_renderer_handles_none_owner_and_inodes() {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
         FileEntry {
             path: PathBuf::from("/test/dir-no-meta"),
@@ -131,6 +134,7 @@ fn test_csv_renderer_handles_none_owner_and_inodes() {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         },
     ];
 

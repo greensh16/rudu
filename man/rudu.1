@@ -1,10 +1,10 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH rudu 1  "rudu 1.7.0" 
+.TH rudu 1  "rudu 1.8.0" 
 .SH NAME
 rudu \- A fast, parallel replacement for du, with incremental caching, memory limits, and access\-age reporting for HPC scratch filesystems
 .SH SYNOPSIS
-\fBrudu\fR [\fB\-\-depth\fR] [\fB\-\-sort\fR] [\fB\-\-show\-files\fR] [\fB\-\-exclude\fR] [\fB\-\-auto\-exclude\fR] [\fB\-\-show\-owner\fR] [\fB\-\-output\fR] [\fB\-\-format\fR] [\fB\-\-threads\fR] [\fB\-\-show\-inodes\fR] [\fB\-\-no\-cache\fR] [\fB\-\-cache\-ttl\fR] [\fB\-\-profile\fR] [\fB\-\-memory\-limit\fR] [\fB\-\-show\-atime\fR] [\fB\-\-purge\-days\fR] [\fB\-\-older\-than\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-report\fR] [\fB\-\-source\fR] [\fB\-\-report\-title\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIPATH\fR] [\fIsubcommands\fR]
+\fBrudu\fR [\fB\-\-depth\fR] [\fB\-\-sort\fR] [\fB\-\-show\-files\fR] [\fB\-\-exclude\fR] [\fB\-\-auto\-exclude\fR] [\fB\-\-show\-owner\fR] [\fB\-\-output\fR] [\fB\-\-format\fR] [\fB\-\-threads\fR] [\fB\-\-show\-inodes\fR] [\fB\-\-no\-cache\fR] [\fB\-\-cache\-ttl\fR] [\fB\-\-profile\fR] [\fB\-\-memory\-limit\fR] [\fB\-\-show\-atime\fR] [\fB\-\-purge\-days\fR] [\fB\-\-older\-than\fR] [\fB\-\-show\-mtime\fR] [\fB\-\-modified\-before\fR] [\fB\-\-modified\-since\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-report\fR] [\fB\-\-source\fR] [\fB\-\-report\-title\fR] [\fB\-\-preset\fR] [\fB\-\-config\fR] [\fB\-\-no\-config\fR] [\fB\-\-init\-config\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIPATH\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
 A fast, parallel replacement for du, with incremental caching, memory limits, and access\-age reporting for HPC scratch filesystems
 .SH OPTIONS
@@ -97,6 +97,21 @@ Access\-age threshold in days for "at risk" reporting (NCI /scratch: 100)
 .TP
 \fB\-\-older\-than\fR \fI<DAYS>\fR
 Only show entries not accessed for at least DAYS days (implies \-\-show\-atime)
+
+A number of days, or a number with a unit: 100d, 2w, 3m (30 days), 1y (365 days).
+.TP
+\fB\-\-show\-mtime\fR
+Show last modification time; for directories, the newest in the subtree
+.TP
+\fB\-\-modified\-before\fR \fI<TIME>\fR
+Only show entries last modified before TIME (implies \-\-show\-mtime)
+
+TIME is an age (36h, 7d, 2w, 3m = 90 days, 1y = 365 days) or a local date or time (2025\-01\-01, 2025\-01\-01T13:30). A directory counts as modified when anything beneath it was, so it is shown only if its whole subtree is older than TIME.
+.TP
+\fB\-\-modified\-since\fR \fI<TIME>\fR
+Only show entries modified at or after TIME (implies \-\-show\-mtime)
+
+Same TIME forms as \-\-modified\-before. A directory is shown when anything beneath it was modified since TIME. Give both flags for a window.
 .TP
 \fB\-\-min\-size\fR \fI<SIZE>\fR
 Hide entries smaller than SIZE (e.g. 10MB, 1.5GiB, 4096)
@@ -121,6 +136,20 @@ Without a label, the directory\*(Aqs own name is used, so `\-\-source /g/data/gb
 \fB\-\-report\-title\fR \fI<TEXT>\fR [default: Data Stocktake]
 Title shown at the top of the \-\-report page
 .TP
+\fB\-\-preset\fR \fI<NAME>\fR
+Apply the named preset from the config file (built in: hpc, dev)
+.TP
+\fB\-\-config\fR \fI<FILE>\fR
+Read defaults from FILE instead of ~/.rudu.toml (or $RUDU_CONFIG)
+.TP
+\fB\-\-no\-config\fR
+Ignore the config file; use built\-in defaults only
+.TP
+\fB\-\-init\-config\fR
+Write a commented starter config file and exit
+
+Writes to \-\-config FILE if given, else $RUDU_CONFIG, else ~/.rudu.toml. An existing file is never overwritten.
+.TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
@@ -137,7 +166,7 @@ Delete directory trees, or the files in them matching filters, in parallel
 rudu\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH VERSION
-v1.7.0
+v1.8.0
 .SH AUTHORS
 Sam Green
 .SH EXAMPLES
@@ -151,8 +180,14 @@ Skip .git and node_modules, and write CSV instead of a table.
 \fBrudu /scratch/ab12 \-\-older\-than 100 \-\-sort size\fR
 What a 100\-day scratch purge would remove.
 .TP
+\fBrudu /g/data/ab12 \-\-modified\-before 1y \-\-depth 2 \-\-sort size\fR
+Directories in which nothing has changed for a year, largest first.
+.TP
 \fBrudu /data \-\-format json | jq .summary\fR
 Structured output for scripts.
+.TP
+\fBrudu /scratch/ab12 \-\-preset hpc\fR
+Owners, access ages, largest first: the built\-in \fBhpc\fR preset.
 .TP
 \fBrudu \-\-report stocktake.html \-\-source /g/data/gb02 /g/data/if69\fR
 One HTML page summarising several projects by owner, size, inodes and access age.
@@ -163,6 +198,15 @@ Stay inside a 1 GB batch job memory limit.
 .TP
 \fBRUDU_CACHE_DIR\fR
 Directory whose rudu/ subdirectory holds the scan caches. Defaults to $XDG_CACHE_HOME, then ~/.cache.
+.TP
+\fBRUDU_CONFIG\fR
+Config file to read instead of ~/.rudu.toml. Set but empty: read no config file.
+.SH FILES
+.TP
+\fI~/.rudu.toml\fR
+Default flags in a \fB[defaults]\fR table, and named presets in \fB[presets.NAME]\fR tables, keyed by long flag name. Flags on the command line take precedence. \fBrudu \-\-init\-config\fR writes a commented starter file.
+.SH EXIT STATUS
+0 on success, including a scan cut short by \fB\-\-memory\-limit\fR. 130 or 143 when interrupted by SIGINT (Ctrl+C) or SIGTERM: the partial results found so far are written first. 1 on any other error.
 .SH SEE ALSO
 \fBdu\fR(1), \fBrm\fR(1)
 .PP

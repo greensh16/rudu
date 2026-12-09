@@ -1,8 +1,8 @@
-# rudu Roadmap — v1.7.0 → v2.0.0
+# rudu Roadmap — v1.8.0 → v2.0.0
 
-Current release: **v1.7.0**
+Current release: **v1.8.0**
 
-Each minor version below represents a focused release theme. Patch releases (e.g. v1.7.x) will carry bug fixes and small improvements between minors. Breaking changes are reserved for v2.0.0.
+Each minor version below represents a focused release theme. Patch releases (e.g. v1.8.x) will carry bug fixes and small improvements between minors. Breaking changes are reserved for v2.0.0.
 
 Shipped work is summarised below; see `CHANGELOG.md` for details. Work that slipped from its planned release has been carried forward rather than deleted, so each theme below is shifted later than in the original plan — two minor versions, after v1.7.0 shipped parallel deletion in place of its planned theme.
 
@@ -57,28 +57,25 @@ Every planned item shipped; see `CHANGELOG.md`.
 - **On network filesystems, 8 threads regardless of core count** — deletes wait on the metadata server, not the CPU. Gadi `/scratch`, 100k files, one core: 4.6s vs 20.2s for `rm -rf` (4.4×)
 - CI lints both musl release targets and macOS-only code; the release job smoke-tests each runnable binary
 
----
+### v1.8.0 — Modification-Time Filtering & Configuration
 
-## v1.8.0 — Modification-Time Filtering & Configuration
-
-*Theme: give users control over when things were last changed, and a place to save their preferences.*
+*Theme: give users control over when things were last changed, and a place to save their preferences.* Every planned item shipped; see `CHANGELOG.md`.
 
 **Modification-time filtering**
-- `--older-than` already exists and means **access** age in whole days (v1.5.0); it keeps that meaning. Modification time gets its own flags:
-- `--modified-before` / `--modified-since` — relative (`7d`, `2w`, `3m`, `1y`) and absolute (`2025-01-01`) formats, matching `find` conventions
-- Consider accepting the same relative formats in `--older-than` (`100d`, `3m`) alongside bare day counts, which must keep working
-- Timestamps surfaced in JSON output
+- **`--modified-before` / `--modified-since`** — ages (`36h`, `7d`, `2w`, `3m`, `1y`; months and years are fixed 30/365 days) or local dates and times (`2025-01-01`, `2025-01-01T13:30`, RFC 3339). A directory's mtime is the newest in its subtree, so `--modified-before 1y` finds whole idle trees. Also on `rudu rm`
+- **`--older-than` accepts `100d`, `2w`, `3m`, `1y`**; bare day counts keep working
+- **`--show-mtime`**, and `mtime`/`mtime_unix` in CSV and JSON (appended columns; JSON `schema_version` stays 1)
 
 **Configuration file**
-- `~/.rudu.toml` — persistent defaults and named presets
-- `rudu --init-config` to generate a commented starter file
-- `--preset hpc` / `--preset dev` to activate a named preset (`--profile` is taken: it enables performance timing)
+- **`~/.rudu.toml`** — `[defaults]` and `[presets.NAME]`, keyed by long flag name; `--config FILE`, `$RUDU_CONFIG`, `--no-config`
+- **`rudu --init-config`** writes a commented starter file
+- **`--preset hpc` / `--preset dev`** built in, overridable in the file
 - CLI flags always override the config file
 
 **Reliability**
-- Structured error reporting: permission errors, I/O failures, and partial scans all produce a machine-readable summary when `--format json` is active
-- Graceful Ctrl+C: partial results are written to the output file rather than discarded
-- Network filesystem retry logic with exponential backoff
+- **Structured error reporting** — unreadable entries are counted by kind, warned about on stderr, and reported in JSON `summary.errors`; before, they were silently dropped
+- **Graceful Ctrl+C, and `SIGTERM`** — partial results are written and flagged; exit status 130/143. `SIGTERM` covers batch jobs hitting walltime
+- **Network filesystem retry** — scoped down from the plan: transient `lstat` failures (`ETIMEDOUT`, `ESTALE`, `EINTR`, `EAGAIN`) are retried up to 3 times with 50/100/200 ms backoff. Directory listings are not retried, and nothing is configurable; configurable timeouts and retry counts remain in v1.11.0
 
 ---
 
@@ -167,8 +164,8 @@ Every planned item shipped; see `CHANGELOG.md`.
 |---------|-----------------|
 | v1.5.0 | none (`chrono` was already a dependency) |
 | v1.6.0 | `proptest` (dev) — added |
-| v1.7.0 | none — added |
-| v1.8.0 | `toml` |
+| v1.7.0 | none |
+| v1.8.0 | `toml` — added |
 | v1.9.0 | `ratatui`, `crossterm` (feature-gated) |
 | v1.10.0 | `sha2`, `flate2` |
 | v1.11.0 | `notify` (watch mode) |

@@ -126,8 +126,32 @@ pub struct Args {
     pub purge_days: u64,
 
     /// Only show entries not accessed for at least DAYS days (implies --show-atime)
-    #[arg(long, value_name = "DAYS")]
+    ///
+    /// A number of days, or a number with a unit: 100d, 2w, 3m (30 days), 1y
+    /// (365 days).
+    #[arg(long, value_name = "DAYS", value_parser = crate::mtime::parse_days)]
     pub older_than: Option<u64>,
+
+    /// Show last modification time; for directories, the newest in the subtree
+    #[arg(long, default_value_t = false)]
+    pub show_mtime: bool,
+
+    /// Only show entries last modified before TIME (implies --show-mtime)
+    ///
+    /// TIME is an age (36h, 7d, 2w, 3m = 90 days, 1y = 365 days) or a local
+    /// date or time (2025-01-01, 2025-01-01T13:30). A directory counts as
+    /// modified when anything beneath it was, so it is shown only if its
+    /// whole subtree is older than TIME.
+    #[arg(long, value_name = "TIME", value_parser = crate::mtime::parse_time_spec)]
+    pub modified_before: Option<crate::mtime::TimeSpec>,
+
+    /// Only show entries modified at or after TIME (implies --show-mtime)
+    ///
+    /// Same TIME forms as --modified-before. A directory is shown when
+    /// anything beneath it was modified since TIME. Give both flags for a
+    /// window.
+    #[arg(long, value_name = "TIME", value_parser = crate::mtime::parse_time_spec)]
+    pub modified_since: Option<crate::mtime::TimeSpec>,
 
     /// Hide entries smaller than SIZE (e.g. 10MB, 1.5GiB, 4096)
     ///
@@ -177,6 +201,25 @@ pub struct Args {
         requires = "report"
     )]
     pub report_title: String,
+
+    /// Apply the named preset from the config file (built in: hpc, dev)
+    #[arg(long, value_name = "NAME")]
+    pub preset: Option<String>,
+
+    /// Read defaults from FILE instead of ~/.rudu.toml (or $RUDU_CONFIG)
+    #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
+    pub config: Option<PathBuf>,
+
+    /// Ignore the config file; use built-in defaults only
+    #[arg(long, default_value_t = false)]
+    pub no_config: bool,
+
+    /// Write a commented starter config file and exit
+    ///
+    /// Writes to --config FILE if given, else $RUDU_CONFIG, else ~/.rudu.toml.
+    /// An existing file is never overwritten.
+    #[arg(long, default_value_t = false)]
+    pub init_config: bool,
 
     /// Memory check interval in milliseconds for memory monitoring (hidden experimental flag)
     #[arg(
@@ -248,9 +291,17 @@ pub struct RmArgs {
     #[arg(long)]
     pub yes: bool,
 
-    /// Only remove files not accessed for at least DAYS days
-    #[arg(long, value_name = "DAYS")]
+    /// Only remove files not accessed for at least DAYS days (or 2w, 3m, 1y)
+    #[arg(long, value_name = "DAYS", value_parser = crate::mtime::parse_days)]
     pub older_than: Option<u64>,
+
+    /// Only remove files last modified before TIME (7d, 3m, 2025-01-01, …)
+    #[arg(long, value_name = "TIME", value_parser = crate::mtime::parse_time_spec)]
+    pub modified_before: Option<crate::mtime::TimeSpec>,
+
+    /// Only remove files modified at or after TIME
+    #[arg(long, value_name = "TIME", value_parser = crate::mtime::parse_time_spec)]
+    pub modified_since: Option<crate::mtime::TimeSpec>,
 
     /// Only remove files using at least SIZE on disk (e.g. 10MB, 1.5GiB)
     #[arg(long, value_name = "SIZE", value_parser = crate::utils::parse_size)]
@@ -313,6 +364,9 @@ pub enum SortKey {
 /// * `age_days` - Whole days since last access, only with `--show-atime`
 /// * `at_risk_bytes` - Directories only: bytes past the `--purge-days`
 ///   threshold beneath this directory
+/// * `mtime` - Last modification (`YYYY-MM-DD HH:MM`), only with `--show-mtime`;
+///   for directories the newest in the subtree
+/// * `mtime_unix` - Last modification as Unix seconds, only with `--show-mtime`
 #[derive(Debug, serde::Serialize)]
 pub struct CsvEntry {
     pub entry_type: String,
@@ -325,6 +379,8 @@ pub struct CsvEntry {
     pub atime_unix: Option<u64>,
     pub age_days: Option<u64>,
     pub at_risk_bytes: Option<u64>,
+    pub mtime: Option<String>,
+    pub mtime_unix: Option<u64>,
 }
 
 #[cfg(test)]
@@ -375,6 +431,52 @@ mod tests {
         assert_eq!(args.report, None);
         assert!(args.source.is_empty());
         assert!(args.command.is_none());
+        assert!(!args.show_mtime);
+        assert_eq!(args.modified_before, None);
+        assert_eq!(args.modified_since, None);
+        assert_eq!(args.preset, None);
+        assert_eq!(args.config, None);
+        assert!(!args.no_config);
+        assert!(!args.init_config);
+    }
+
+    #[test]
+    fn test_mtime_flags_and_older_than_units() {
+        let args = Args::try_parse_from([
+            "rudu",
+            "--modified-before",
+            "1y",
+            "--modified-since",
+            "2020-01-01",
+            "--older-than",
+            "3m",
+        ])
+        .unwrap();
+        assert_eq!(args.modified_before.unwrap().as_str(), "1y");
+        assert_eq!(args.modified_since.unwrap().as_str(), "2020-01-01");
+        assert_eq!(args.older_than, Some(90));
+
+        // A bare day count still works, as it always has.
+        let args = Args::try_parse_from(["rudu", "--older-than", "100"]).unwrap();
+        assert_eq!(args.older_than, Some(100));
+        // But a bare number is ambiguous for a time.
+        assert!(Args::try_parse_from(["rudu", "--modified-before", "7"]).is_err());
+
+        let args = Args::try_parse_from([
+            "rudu",
+            "rm",
+            "x",
+            "--modified-before",
+            "2w",
+            "--older-than",
+            "1y",
+        ])
+        .unwrap();
+        let Some(Command::Rm(rm)) = args.command else {
+            panic!("expected rm");
+        };
+        assert_eq!(rm.modified_before.unwrap().as_str(), "2w");
+        assert_eq!(rm.older_than, Some(365));
     }
 
     #[test]

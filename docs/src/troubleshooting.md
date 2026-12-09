@@ -31,7 +31,7 @@ That is the cache. Editing a file in place doesn't change its directory, so a
 cached run can't see it. Run with `--no-cache`. See [Caching](guide/caching.md).
 
 **`--show-inodes` shows 0 for every directory.**
-This is a known issue in 1.7.0. If the cache was written by a run *without*
+This is a known issue, still present in 1.8.0. If the cache was written by a run *without*
 `--show-inodes`, a later cached run shows 0. Add `--no-cache` to get the right
 counts.
 

@@ -6,6 +6,7 @@
 use crate::atime::{age_days, format_date};
 use crate::cli::{Args, CsvEntry};
 use crate::data::FileEntry;
+use crate::mtime::format_datetime;
 use anyhow::Result;
 use csv::Writer;
 use humansize::{DECIMAL, format_size};
@@ -15,9 +16,11 @@ use std::io;
 /// Converts one entry to the canonical output row.
 ///
 /// Shared by the CSV and JSON renderers so the two formats can never disagree
-/// on a field. The access-age fields are `None` unless `--show-atime` was given.
+/// on a field. The access-age fields are `None` unless `--show-atime` was given,
+/// and the modification-time fields unless `--show-mtime` was.
 pub fn row(entry: &FileEntry, args: &Args, now: u64) -> CsvEntry {
     let atime = if args.show_atime { entry.atime } else { None };
+    let mtime = if args.show_mtime { entry.mtime } else { None };
     CsvEntry {
         entry_type: entry.entry_type.as_str().to_string(),
         size_bytes: entry.size,
@@ -33,6 +36,8 @@ pub fn row(entry: &FileEntry, args: &Args, now: u64) -> CsvEntry {
         } else {
             None
         },
+        mtime: mtime.map(format_datetime),
+        mtime_unix: mtime,
     }
 }
 
@@ -48,8 +53,8 @@ pub fn row(entry: &FileEntry, args: &Args, now: u64) -> CsvEntry {
 /// * `now` - Wall-clock reference for access-age arithmetic
 ///
 /// The access-age columns are emitted as `None` (empty CSV cells) unless
-/// `--show-atime` was given, so the default schema gains four empty columns
-/// rather than changing shape between runs.
+/// `--show-atime` was given, and the two modification-time columns unless
+/// `--show-mtime` was, so the schema never changes shape between runs.
 ///
 /// # Returns
 /// * `Result<()>` - Ok if rendering succeeded, Err if there was an issue

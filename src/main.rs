@@ -25,7 +25,6 @@
 //! - [`utils`] - helpers for file metadata, ownership, and pattern matching
 
 use anyhow::{Context, Result};
-use clap::Parser;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -45,7 +44,7 @@ use rudu::utils::{
     AUTO_EXCLUDES, NETWORK_FS_THREADS, build_exclude_matcher, expand_exclude_patterns,
     network_fs_type, with_auto_excludes,
 };
-use rudu::{memory, output, remove, report};
+use rudu::{config, interrupt, memory, mtime, output, remove, report};
 
 /// Sets up the thread pool configuration based on CLI arguments.
 ///
@@ -135,14 +134,17 @@ fn run_rm(rm: RmArgs) -> Result<()> {
     remove::raise_fd_limit();
 
     let exclude = build_exclude_matcher(&expand_exclude_patterns(&rm.exclude))?;
+    let now = atime::now_unix();
     let opts = remove::Options {
         delete: rm.yes,
         older_than: rm.older_than,
+        modified_before: rm.modified_before.as_ref().map(|t| t.cutoff(now)),
+        modified_since: rm.modified_since.as_ref().map(|t| t.cutoff(now)),
         min_size: rm.min_size,
         max_size: rm.max_size,
         exclude,
         remove_empty_dirs: rm.remove_empty_dirs,
-        now: atime::now_unix(),
+        now,
         // The spinner and --list would interleave on a terminal.
         progress: !rm.list,
     };
@@ -242,6 +244,7 @@ fn run_report(
     scan_args.show_owner = true;
 
     let mut stocktake = report::Stocktake::new(args.purge_days, now);
+    let mut errors = scan::ScanErrors::default();
     for (n, source) in sources.iter().enumerate() {
         eprintln!(
             "[{}/{}] Scanning {} ({})",
@@ -267,7 +270,22 @@ fn run_report(
                 source.label
             );
         }
-        stocktake.add_source(source, &result.entries, result.memory_limit_hit);
+        stocktake.add_source(source, &result.entries, result.partial());
+        errors.merge(&result.errors);
+        if result.interrupted {
+            eprintln!(
+                "Interrupted while scanning {}: the report covers {} of {} sources, \
+                 and {} is partial.",
+                source.label,
+                n + 1,
+                sources.len(),
+                source.label
+            );
+            break;
+        }
+    }
+    if let Some(warning) = errors.render_warning() {
+        eprint!("{}", warning);
     }
 
     let meta = report::ReportMeta {
@@ -287,18 +305,42 @@ fn run_report(
         );
     }
     eprintln!("Report written to {}", report_path.display());
+    exit_if_interrupted();
+    Ok(())
+}
+
+/// `--init-config`: writes the starter config file and says where.
+fn run_init_config(args: &Args) -> Result<()> {
+    let path = args
+        .config
+        .clone()
+        .or_else(config::default_path)
+        .context("no config path: set HOME, RUDU_CONFIG, or pass --config FILE")?;
+    config::init(&path)?;
+    eprintln!("Wrote a starter config file to {}", path.display());
     Ok(())
 }
 
 fn main() -> Result<()> {
-    let mut args = Args::parse();
+    let config::Loaded {
+        mut args,
+        applied: config_flags,
+        origin: config_origin,
+    } = config::parse()?;
     if let Some(Command::Rm(rm)) = args.command.take() {
         return run_rm(rm);
     }
+    if args.init_config {
+        return run_init_config(&args);
+    }
     // Asking to filter by access age without asking to see it would print a
-    // mysteriously short table, so --older-than turns the columns on.
+    // mysteriously short table, so --older-than turns the columns on; the
+    // modification-time filters do the same for --show-mtime.
     if args.older_than.is_some() {
         args.show_atime = true;
+    }
+    if args.modified_before.is_some() || args.modified_since.is_some() {
+        args.show_mtime = true;
     }
     let args = args;
     let root = &args.path;
@@ -330,6 +372,12 @@ fn main() -> Result<()> {
 ------------------------------------------------------------------
                     "#
     );
+    if !config_flags.is_empty() {
+        eprintln!("Config ({}): {}", config_origin, config_flags.join(" "));
+    }
+    // From here on, Ctrl+C or SIGTERM stops the scan but still writes what was
+    // found (see `rudu::interrupt`).
+    interrupt::install();
 
     // Parse args → setup_thread_pool → scan_files_and_dirs → process_entries → output_results
     let setup_timer = if args.profile {
@@ -461,6 +509,9 @@ fn main() -> Result<()> {
     if args.show_atime {
         atime::apply_rollup(&mut scan_entries, root, args.purge_days, now);
     }
+    if args.show_mtime {
+        mtime::apply_rollup(&mut scan_entries, root);
+    }
     let age_summary = if args.show_atime {
         Some(atime::summarize(&scan_entries, args.purge_days, now))
     } else {
@@ -483,7 +534,8 @@ fn main() -> Result<()> {
             .count() as u64,
         cache_hits: scan_result.cache_hits,
         cache_total: scan_result.cache_total,
-        partial: scan_result.memory_limit_hit,
+        partial: scan_result.memory_limit_hit || scan_result.interrupted,
+        interrupted: scan_result.interrupted,
     };
 
     let processed_entries = process_entries(root, &args, scan_entries, now);
@@ -502,6 +554,7 @@ fn main() -> Result<()> {
     let json_ctx = output::json::JsonContext {
         totals: &totals,
         age_summary: age_summary.as_ref(),
+        errors: &scan_result.errors,
     };
     output_results(&processed_entries, &args, root, now, &json_ctx)?;
 
@@ -509,6 +562,9 @@ fn main() -> Result<()> {
     // contaminates a piped table or a CSV stream on stdout.
     if let Some(summary) = age_summary {
         eprint!("{}", atime::render_summary(&summary, args.purge_days));
+    }
+    if let Some(warning) = scan_result.errors.render_warning() {
+        eprint!("{}", warning);
     }
 
     if let (Some(ref mut prof), Some(timer)) = (profile.as_mut(), output_timer) {
@@ -537,5 +593,15 @@ fn main() -> Result<()> {
         }
     }
 
+    exit_if_interrupted();
     Ok(())
+}
+
+/// After an interrupted run has written its partial output, exits with the
+/// status a shell expects of a process stopped by that signal.
+fn exit_if_interrupted() {
+    if let Some(status) = interrupt::exit_status() {
+        eprintln!("Interrupted: the output above is partial.");
+        std::process::exit(status);
+    }
 }

@@ -91,6 +91,38 @@ rudu /project/ab12 --threads "$SLURM_CPUS_PER_TASK" --memory-limit 7000 \
     --format json --output ab12.json
 ```
 
+## When a job runs out of walltime
+
+When a batch job reaches its time limit, Slurm sends `SIGTERM` and only kills
+the job some seconds later (`KillWait`, 30 s by default); PBS does the same.
+rudu treats `SIGTERM` like Ctrl+C: it stops scanning, writes what it has found
+so far to the table, `--output` file or `--report`, marks it partial, and exits
+with status 143. A multi-source report covers the sources finished so far,
+with the interrupted one flagged.
+
+So a stocktake that underestimated its walltime still leaves numbers behind:
+lower bounds, clearly labelled, rather than nothing. The cache is not saved
+from an interrupted scan, so the next run starts afresh.
+
+## Transient errors on network filesystems
+
+An `lstat` on NFS or Lustre can fail transiently: a soft-mounted NFS server
+times out (`ETIMEDOUT`), or a file handle goes stale under a concurrent rename
+(`ESTALE`). rudu retries those, and `EINTR`/`EAGAIN`, up to three times, after
+50, 100 and 200 ms. Other errors, including `EIO`, fail at once, so a run of
+genuinely unreadable files costs no waiting.
+
+Entries that still can't be read are counted and reported (see
+[Partial results](output-formats.md#partial-results)); JSON output also
+counts the retries in `summary.errors.lstat_retries`. A directory that can't be
+listed is not retried.
+
+## The `hpc` preset
+
+`--preset hpc` turns on `--show-owner --show-atime --sort size`. Put your own
+site's settings, such as `purge-days` or `exclude = [".snapshot"]`, in
+[`~/.rudu.toml`](configuration.md) instead of typing them every time.
+
 ## Keeping the cache off your home quota
 
 The cache goes under `~/.cache` by default. If home space is tight, set

@@ -97,6 +97,7 @@ fn arb_entries() -> impl Strategy<Value = Vec<FileEntry>> {
                     atime: Some(0),
                     at_risk_bytes: None,
                     link_id: None,
+                    mtime: None,
                 }
             })
             .collect()

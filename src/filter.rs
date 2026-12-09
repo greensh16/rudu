@@ -1,5 +1,5 @@
-//! Display filters: `--depth`, `--show-files`, `--older-than`, `--min-size`,
-//! and `--max-size`.
+//! Display filters: `--depth`, `--show-files`, `--older-than`,
+//! `--modified-before`, `--modified-since`, `--min-size`, and `--max-size`.
 //!
 //! These hide *rows*, never bytes. They run after the scan, over the complete
 //! entry list, so every hidden entry still counts toward its parent
@@ -10,6 +10,7 @@
 use crate::atime;
 use crate::cli::Args;
 use crate::data::{EntryType, FileEntry};
+use crate::mtime;
 use crate::utils::path_depth;
 use std::path::Path;
 
@@ -28,6 +29,12 @@ use std::path::Path;
 /// it and so nothing at risk, and is dropped rather than padding the report
 /// with empty directories.
 ///
+/// `--modified-before` and `--modified-since` use a directory's rolled-up
+/// mtime — the *newest* modification beneath it, see [`mtime::apply_rollup`]
+/// — so run that rollup first too. A directory then passes `--modified-before`
+/// only when nothing beneath it changed since, and `--modified-since` when
+/// anything did.
+///
 /// `--min-size` and `--max-size` apply to files and directories alike, each
 /// compared on its own displayed size. Hiding a small directory never hides
 /// anything the user asked to see: a directory's size is its whole subtree, so
@@ -35,6 +42,8 @@ use std::path::Path;
 /// no such guarantee — a large directory can be hidden while small files inside
 /// it are shown — which is the point: it answers "show me the small stuff".
 pub fn process_entries(root: &Path, args: &Args, raw: Vec<FileEntry>, now: u64) -> Vec<FileEntry> {
+    let before = args.modified_before.as_ref().map(|t| t.cutoff(now));
+    let since = args.modified_since.as_ref().map(|t| t.cutoff(now));
     raw.into_iter()
         .filter(|entry| {
             let depth = path_depth(root, &entry.path);
@@ -52,7 +61,14 @@ pub fn process_entries(root: &Path, args: &Args, raw: Vec<FileEntry>, now: u64) 
             let size_ok = args.min_size.is_none_or(|min| entry.size >= min)
                 && args.max_size.is_none_or(|max| entry.size <= max);
 
-            depth_ok && age_ok && size_ok
+            let mtime_ok = mtime::passes(
+                entry.mtime,
+                entry.entry_type == EntryType::Dir,
+                before,
+                since,
+            );
+
+            depth_ok && age_ok && size_ok && mtime_ok
         })
         .collect()
 }
@@ -72,7 +88,47 @@ mod tests {
             atime: None,
             at_risk_bytes: None,
             link_id: None,
+            mtime: None,
         }
+    }
+
+    #[test]
+    fn test_modified_filters_use_the_rolled_up_directory_mtime() {
+        let mut raw = vec![
+            entry("/r", 0, EntryType::Dir),
+            entry("/r/stale", 0, EntryType::Dir),
+            entry("/r/stale/f", 1, EntryType::File),
+            entry("/r/mixed", 0, EntryType::Dir),
+            entry("/r/mixed/old", 2, EntryType::File),
+            entry("/r/mixed/new", 3, EntryType::File),
+        ];
+        let now = 1_000 * 86_400;
+        let days_ago = |d: u64| Some(now - d * 86_400);
+        for (e, m) in raw.iter_mut().zip([10, 400, 500, 400, 500, 1]) {
+            e.mtime = days_ago(m);
+        }
+        crate::mtime::apply_rollup(&mut raw, Path::new("/r"));
+
+        let run = |argv: &[&str]| {
+            let mut full = vec!["rudu"];
+            full.extend_from_slice(argv);
+            let args = <Args as clap::Parser>::try_parse_from(full).unwrap();
+            let kept = process_entries(Path::new("/r"), &args, raw.clone(), now);
+            kept.iter()
+                .map(|e| e.path.display().to_string())
+                .collect::<Vec<_>>()
+        };
+        // Untouched for a year: the stale tree as a whole, and the old file
+        // inside a directory that is otherwise active.
+        assert_eq!(
+            run(&["--modified-before", "1y"]),
+            ["/r/stale", "/r/stale/f", "/r/mixed/old"]
+        );
+        // Changed this week: the new file and every directory above it.
+        assert_eq!(
+            run(&["--modified-since", "7d"]),
+            ["/r", "/r/mixed", "/r/mixed/new"]
+        );
     }
 
     fn sizes(entries: &[FileEntry]) -> Vec<u64> {

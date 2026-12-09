@@ -25,7 +25,7 @@ use crate::cli::SortKey;
 use crate::data::{EntryType, FileEntry};
 use crate::memory::MemoryMonitor;
 use crate::metrics::{PhaseResult, PhaseTimer};
-use crate::utils::{get_dir_metadata, resolve_uid, sort_entries};
+use crate::utils::{get_dir_metadata, lstat_metadata, lstat_retries, resolve_uid, sort_entries};
 use anyhow::{Context, Result};
 use dashmap::{DashMap, DashSet};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -179,6 +179,133 @@ pub struct ScanResult {
     pub phase_timings: Vec<PhaseResult>,
     #[allow(dead_code)]
     pub memory_status: MemoryLimitStatus,
+    /// The scan was stopped by `SIGINT`/`SIGTERM` (see [`crate::interrupt`]);
+    /// `entries` hold what was read before that, and no cache was saved.
+    pub interrupted: bool,
+    /// Entries that could not be read. Their bytes are missing from totals.
+    pub errors: ScanErrors,
+}
+
+impl ScanResult {
+    /// Whether totals are a lower bound: the scan stopped early.
+    pub fn partial(&self) -> bool {
+        self.memory_limit_hit || self.interrupted
+    }
+}
+
+/// Error messages kept per scan; the rest are only counted.
+pub const MAX_ERROR_SAMPLES: usize = 20;
+
+/// Entries a scan could not read, by kind, with the first few in full.
+///
+/// Before 1.8 these were dropped silently; an unreadable directory simply
+/// looked empty. They are now counted, summarised on stderr, and reported in
+/// the JSON `summary.errors` block.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct ScanErrors {
+    /// All errors: the sum of the three kinds below.
+    pub count: u64,
+    pub permission_denied: u64,
+    /// Entries that vanished between being listed and being read — usually a
+    /// tree changing under the scan, not a fault.
+    pub not_found: u64,
+    pub other: u64,
+    /// Transient `lstat` failures retried (network filesystems); counted
+    /// whether or not the retry then succeeded.
+    pub lstat_retries: u64,
+    /// The first [`MAX_ERROR_SAMPLES`] errors.
+    pub samples: Vec<ScanErrorSample>,
+}
+
+/// One error, as reported in [`ScanErrors::samples`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ScanErrorSample {
+    pub path: String,
+    /// `read_dir` (listing a directory) or `lstat` (reading an entry).
+    pub operation: &'static str,
+    /// `permission_denied`, `not_found`, or `io`.
+    pub kind: &'static str,
+    pub message: String,
+}
+
+impl ScanErrors {
+    /// Records one failure.
+    pub fn record(&mut self, path: &Path, operation: &'static str, err: &std::io::Error) {
+        let kind = match err.kind() {
+            std::io::ErrorKind::PermissionDenied => {
+                self.permission_denied += 1;
+                "permission_denied"
+            }
+            std::io::ErrorKind::NotFound => {
+                self.not_found += 1;
+                "not_found"
+            }
+            _ => {
+                self.other += 1;
+                "io"
+            }
+        };
+        self.count += 1;
+        if self.samples.len() < MAX_ERROR_SAMPLES {
+            self.samples.push(ScanErrorSample {
+                path: path.display().to_string(),
+                operation,
+                kind,
+                message: err.to_string(),
+            });
+        }
+    }
+
+    /// Records a `walkdir` error (a directory that could not be listed).
+    fn record_walk(&mut self, err: &walkdir::Error) {
+        let path = err.path().unwrap_or(Path::new("?"));
+        match err.io_error() {
+            Some(io) => self.record(path, "read_dir", io),
+            None => self.record(path, "read_dir", &std::io::Error::other(err.to_string())),
+        }
+    }
+
+    /// Adds another scan's errors (for multi-source reports).
+    pub fn merge(&mut self, other: &ScanErrors) {
+        self.count += other.count;
+        self.permission_denied += other.permission_denied;
+        self.not_found += other.not_found;
+        self.other += other.other;
+        self.lstat_retries += other.lstat_retries;
+        let room = MAX_ERROR_SAMPLES.saturating_sub(self.samples.len());
+        self.samples
+            .extend(other.samples.iter().take(room).cloned());
+    }
+
+    /// A short warning for stderr, or `None` when nothing failed.
+    pub fn render_warning(&self) -> Option<String> {
+        if self.count == 0 {
+            return None;
+        }
+        let mut kinds = Vec::new();
+        for (n, what) in [
+            (self.permission_denied, "permission denied"),
+            (self.not_found, "vanished during the scan"),
+            (self.other, "I/O errors"),
+        ] {
+            if n > 0 {
+                kinds.push(format!("{n} {what}"));
+            }
+        }
+        let mut out = format!(
+            "Warning: {} {} could not be read ({}); their contents are missing from the totals.\n",
+            self.count,
+            if self.count == 1 { "entry" } else { "entries" },
+            kinds.join(", ")
+        );
+        for sample in self.samples.iter().take(5) {
+            out.push_str(&format!("  {}: {}\n", sample.path, sample.message));
+        }
+        if self.count > 5 {
+            out.push_str("  … (all counts, and the first 20 errors, are in --format json)\n");
+        }
+        Some(out)
+    }
 }
 
 impl Default for ScanResult {
@@ -190,6 +317,8 @@ impl Default for ScanResult {
             memory_limit_hit: false,
             phase_timings: Vec::new(),
             memory_status: MemoryLimitStatus::Normal,
+            interrupted: false,
+            errors: ScanErrors::default(),
         }
     }
 }
@@ -199,6 +328,11 @@ impl Default for ScanResult {
 /// Callers gate on `--show-atime` themselves; this only unwraps.
 fn atime_of(meta: &Option<crate::utils::DirMetadata>) -> Option<u64> {
     meta.as_ref().map(|m| m.atime)
+}
+
+/// Reads the mtime (whole seconds) out of a stat result.
+fn mtime_of(meta: &Option<crate::utils::DirMetadata>) -> Option<u64> {
+    meta.as_ref().map(|m| m.mtime_secs)
 }
 
 /// `(dev, ino)` for a leaf with more than one hard link, else `None`.
@@ -228,6 +362,8 @@ struct ScanJob {
     /// materialised per entry — the previous per-file `Vec<PathBuf>` of every
     /// ancestor was the largest single allocation of the scan.)
     meta: Option<crate::utils::DirMetadata>,
+    /// Why `meta` is `None`, for the error summary.
+    error: Option<std::io::Error>,
 }
 
 /// Scans a directory using work-stealing for large subdirectories.
@@ -310,6 +446,7 @@ fn scan_with_work_stealing(
     let entry_owners: DashMap<PathBuf, u32> = DashMap::new();
     // Access times from that same lstat, for --show-atime / --older-than.
     let entry_atimes: DashMap<PathBuf, u64> = DashMap::new();
+    let entry_mtimes: DashMap<PathBuf, u64> = DashMap::new();
     // Inode identity of multi-link leaves, for consumers that sum leaves.
     let entry_link_ids: DashMap<PathBuf, (u64, u64)> = DashMap::new();
     // Inodes of multi-link files already counted in totals (hard-link dedup).
@@ -331,8 +468,9 @@ fn scan_with_work_stealing(
             entry_owners.insert(path.clone(), uid);
         }
 
-        if let Some(at) = meta.as_ref().map(|m| m.atime) {
-            entry_atimes.insert(path.clone(), at);
+        if let Some(m) = meta.as_ref() {
+            entry_atimes.insert(path.clone(), m.atime);
+            entry_mtimes.insert(path.clone(), m.mtime_secs);
         }
         if let Some(id) = link_id_of(&meta)
             && !entry.file_type().is_dir()
@@ -446,6 +584,7 @@ fn scan_with_work_stealing(
             };
             let owner = owner_uid.map(resolve_uid);
             let atime = entry_atimes.get(&path).map(|v| *v);
+            let mtime = entry_mtimes.get(&path).map(|v| *v);
             // Only real directories are Dir entries; symlinks and special
             // files are leaf entries (previously misclassified as Dir).
             if !entry.file_type().is_dir() {
@@ -458,6 +597,7 @@ fn scan_with_work_stealing(
                     atime,
                     at_risk_bytes: None,
                     link_id: entry_link_ids.get(&path).map(|v| *v),
+                    mtime,
                 }
             } else {
                 let size = dir_totals.get(&path).map(|v| *v).unwrap_or(0);
@@ -480,6 +620,7 @@ fn scan_with_work_stealing(
                     atime,
                     at_risk_bytes: None,
                     link_id: None,
+                    mtime,
                 }
             }
         })
@@ -494,6 +635,8 @@ fn scan_with_work_stealing(
         memory_limit_hit: false,
         phase_timings,
         memory_status: MemoryLimitStatus::Normal,
+        interrupted: false,
+        errors: ScanErrors::default(),
     })
 }
 
@@ -777,10 +920,25 @@ fn scan_files_and_dirs_with_monitor(
     // Collect entries with memory monitoring
     let mut walker_entries: Vec<walkdir::DirEntry> = Vec::new();
     let mut memory_exceeded = false;
+    let mut interrupted = false;
+    let mut errors = ScanErrors::default();
+    let retries_before = lstat_retries();
 
     // No manual tick per entry: enable_steady_tick already animates the
     // spinner from its own thread (PARALLELISM_REVIEW.md P8).
-    for entry in walker_iter.flatten() {
+    for item in walker_iter {
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(e) => {
+                errors.record_walk(&e);
+                continue;
+            }
+        };
+        // Ctrl+C / SIGTERM: stop walking and finish with what we have.
+        if crate::interrupt::requested() {
+            interrupted = true;
+            break;
+        }
         // Increment counter and check memory every N entries
         entry_counter += 1;
         if entry_counter % memory_check_interval == 0
@@ -806,27 +964,46 @@ fn scan_files_and_dirs_with_monitor(
 
     // Disk I/O phase - process entries that weren't cached
     let disk_io_timer = PhaseTimer::new("Disk-usage I/O");
+    // An interrupt during the walk stopped it; the entries already walked are
+    // still read, or the partial output would be empty. An interrupt arriving
+    // during *this* phase skips the rest (dropping them, rather than reporting
+    // them as zero bytes); a second Ctrl+C exits at once either way.
+    let walk_interrupted = interrupted;
     let scan_jobs: Vec<ScanJob> = walker_entries
         .par_iter()
-        .map(|entry| {
+        .filter_map(|entry| {
+            if !walk_interrupted && crate::interrupt::requested() {
+                return None;
+            }
             let path = entry.path().to_path_buf();
             let is_dir = entry.file_type().is_dir();
             // One lstat per entry: size, mtime, nlink, owner, and inode identity
             // all come from the same call and are reused for cache entries,
             // owner display, and hard-link deduplication. Directories record
             // their own blocks so totals include them, as `du` does.
-            let meta = get_dir_metadata(&path);
+            let (meta, error) = match lstat_metadata(&path) {
+                Ok(m) => (Some(m), None),
+                Err(e) => (None, Some(e)),
+            };
             let size = meta.as_ref().map(|m| m.size).unwrap_or(0);
 
-            ScanJob {
+            Some(ScanJob {
                 path,
                 is_dir,
                 size,
                 meta,
-            }
+                error,
+            })
         })
         .collect();
     phase_timings.push(disk_io_timer.finish());
+    interrupted |= crate::interrupt::requested();
+    for job in &scan_jobs {
+        if let Some(e) = &job.error {
+            errors.record(&job.path, "lstat", e);
+        }
+    }
+    errors.lstat_retries = lstat_retries().saturating_sub(retries_before);
 
     // Aggregation phase
     let aggregation_timer = PhaseTimer::new("Aggregation");
@@ -906,6 +1083,7 @@ fn scan_files_and_dirs_with_monitor(
                     atime: atime_of(&job.meta),
                     at_risk_bytes: None,
                     link_id: link_id_of(&job.meta),
+                    mtime: mtime_of(&job.meta),
                 };
 
                 // Cache file entries too, so that cache-hit subtrees can restore
@@ -971,6 +1149,8 @@ fn scan_files_and_dirs_with_monitor(
                     atime: atime_of(&job.meta),
                     at_risk_bytes: None,
                     link_id: None,
+                    // Raised to the subtree's newest by `mtime::apply_rollup`.
+                    mtime: mtime_of(&job.meta),
                 };
 
                 (entry, cache_entry)
@@ -1014,6 +1194,10 @@ fn scan_files_and_dirs_with_monitor(
             atime: cached_entry.atime,
             at_risk_bytes: None,
             link_id: cached_entry.link_id,
+            // The cache keeps nanoseconds for validation. Exact, not merely
+            // conservative like atime: a changed file mtime on a hit subtree
+            // is the in-place-edit limitation the cache already documents.
+            mtime: Some(cached_entry.mtime / 1_000_000_000),
         })
         .collect();
 
@@ -1040,7 +1224,9 @@ fn scan_files_and_dirs_with_monitor(
     // Save updated cache (unless disabled or memory constrained).
     // A scan terminated early by the memory limit is incomplete — persisting it
     // would poison future runs with truncated directory totals.
-    if !args.no_cache && !memory_nearing_limit && !memory_exceeded {
+    if interrupted {
+        eprintln!("Interrupted: scan stopped early, cache not saved");
+    } else if !args.no_cache && !memory_nearing_limit && !memory_exceeded {
         if let Err(e) = save_cache_with_mtime(root, &new_cache_entries, root_mtime) {
             eprintln!("Failed to save cache: {}", e);
         } else {
@@ -1071,5 +1257,7 @@ fn scan_files_and_dirs_with_monitor(
         memory_limit_hit: memory_exceeded,
         phase_timings,
         memory_status,
+        interrupted,
+        errors,
     })
 }

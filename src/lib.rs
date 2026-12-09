@@ -16,6 +16,9 @@
 //! - [`data`]: Core data structures (`FileEntry`, `EntryType`)
 //! - [`cli`]: Command-line interface definitions
 //! - [`filter`]: Display filters applied after the scan (`--depth`, `--min-size`, …)
+//! - [`config`]: The `~/.rudu.toml` configuration file and presets
+//! - [`interrupt`]: Ctrl+C / `SIGTERM` handling, so partial results are kept
+//! - [`mtime`]: Modification-time filters and the `7d`/`2w` age syntax
 //! - [`output`]: Modular output formatters (terminal, CSV)
 //! - [`remove`]: Parallel deletion (`rudu rm`)
 //! - [`report`]: Multi-source HTML stocktake report (`--report`)
@@ -26,10 +29,13 @@
 pub mod atime;
 pub mod cache;
 pub mod cli;
+pub mod config;
 pub mod data;
 pub mod filter;
+pub mod interrupt;
 pub mod memory;
 pub mod metrics;
+pub mod mtime;
 pub mod output;
 pub mod remove;
 pub mod report;
