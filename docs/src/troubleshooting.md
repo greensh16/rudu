@@ -30,11 +30,6 @@ block, and sparse or compressed files can take less than their length.
 That is the cache. Editing a file in place doesn't change its directory, so a
 cached run can't see it. Run with `--no-cache`. See [Caching](guide/caching.md).
 
-**`--show-inodes` shows 0 for every directory.**
-This is a known issue, still present in 1.8.0. If the cache was written by a run *without*
-`--show-inodes`, a later cached run shows 0. Add `--no-cache` to get the right
-counts.
-
 **A directory's LAST ACCESS shows `-`.**
 The directory has no files beneath it, so there's no file access time to
 report. A directory's own access time isn't used, because the scan itself

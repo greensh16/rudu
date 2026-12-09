@@ -4,7 +4,7 @@
 .SH NAME
 rudu \- A fast, parallel replacement for du, with incremental caching, memory limits, and access\-age reporting for HPC scratch filesystems
 .SH SYNOPSIS
-\fBrudu\fR [\fB\-\-depth\fR] [\fB\-\-sort\fR] [\fB\-\-show\-files\fR] [\fB\-\-exclude\fR] [\fB\-\-auto\-exclude\fR] [\fB\-\-show\-owner\fR] [\fB\-\-output\fR] [\fB\-\-format\fR] [\fB\-\-threads\fR] [\fB\-\-show\-inodes\fR] [\fB\-\-no\-cache\fR] [\fB\-\-cache\-ttl\fR] [\fB\-\-profile\fR] [\fB\-\-memory\-limit\fR] [\fB\-\-show\-atime\fR] [\fB\-\-purge\-days\fR] [\fB\-\-older\-than\fR] [\fB\-\-show\-mtime\fR] [\fB\-\-modified\-before\fR] [\fB\-\-modified\-since\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-report\fR] [\fB\-\-source\fR] [\fB\-\-report\-title\fR] [\fB\-\-preset\fR] [\fB\-\-config\fR] [\fB\-\-no\-config\fR] [\fB\-\-init\-config\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIPATH\fR] [\fIsubcommands\fR]
+\fBrudu\fR [\fB\-\-depth\fR] [\fB\-\-sort\fR] [\fB\-\-show\-files\fR] [\fB\-\-no\-files\fR] [\fB\-\-exclude\fR] [\fB\-\-auto\-exclude\fR] [\fB\-\-show\-owner\fR] [\fB\-\-output\fR] [\fB\-\-format\fR] [\fB\-\-threads\fR] [\fB\-\-show\-inodes\fR] [\fB\-\-count\-only\fR] [\fB\-\-no\-cache\fR] [\fB\-\-cache\-ttl\fR] [\fB\-\-profile\fR] [\fB\-\-memory\-limit\fR] [\fB\-\-retries\fR] [\fB\-\-retry\-delay\fR] [\fB\-\-show\-atime\fR] [\fB\-\-purge\-days\fR] [\fB\-\-older\-than\fR] [\fB\-\-show\-mtime\fR] [\fB\-\-modified\-before\fR] [\fB\-\-modified\-since\fR] [\fB\-\-types\fR] [\fB\-\-min\-size\fR] [\fB\-\-max\-size\fR] [\fB\-\-report\fR] [\fB\-\-compare\fR] [\fB\-\-source\fR] [\fB\-\-report\-title\fR] [\fB\-\-preset\fR] [\fB\-\-config\fR] [\fB\-\-no\-config\fR] [\fB\-\-init\-config\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIPATH\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
 A fast, parallel replacement for du, with incremental caching, memory limits, and access\-age reporting for HPC scratch filesystems
 .SH OPTIONS
@@ -26,7 +26,7 @@ size
 .RE
 .TP
 \fB\-\-show\-files\fR \fI<SHOW_FILES>\fR [default: true]
-Show individual files at the target depth (default: true)
+Show individual files at the target depth (default: true; deprecated, use \-\-no\-files)
 .br
 
 .br
@@ -37,6 +37,9 @@ true
 .IP \(bu 2
 false
 .RE
+.TP
+\fB\-\-no\-files\fR
+Hide individual files; list directories only (replaces \-\-show\-files false)
 .TP
 \fB\-\-exclude\fR \fI<PATTERN>...\fR
 Exclude entries with matching names (e.g., \*(Aq.git\*(Aq, \*(Aqnode_modules\*(Aq)
@@ -75,6 +78,11 @@ Limit the number of CPU threads used (default: use all available)
 \fB\-\-show\-inodes\fR
 Show inode usage (i.e., number of files/subdirectories in each dir)
 .TP
+\fB\-\-count\-only\fR
+Count inodes per directory without reading any file\*(Aqs metadata
+
+Lists directories only and reports, for each, how many inodes it and everything beneath it use (as `du \-\-inodes` does). No file is `stat`ed, which on Lustre spares a round trip to the storage servers per file, so it is much faster for chasing an inode quota. Sizes, owners and times are not available; `\-\-sort size` sorts by count. Hard\-linked files count once per link; the cache is not used.
+.TP
 \fB\-\-no\-cache\fR
 Disable caching and force a full rescan
 .TP
@@ -84,8 +92,18 @@ Cache TTL in seconds (default: 604800 = 7 days)
 \fB\-\-profile\fR
 Enable performance profiling and show timing summary
 .TP
-\fB\-\-memory\-limit\fR \fI<MB>\fR
-Set memory usage limit in megabytes (MB)
+\fB\-\-memory\-limit\fR \fI<MB|auto>\fR
+Set memory usage limit in megabytes (MB), or `auto`
+
+`auto` uses 90% of the memory limit of the cgroup rudu runs in: the job\*(Aqs memory request under Slurm or PBS, or a container\*(Aqs limit.
+.TP
+\fB\-\-retries\fR \fI<N>\fR [default: 3]
+Retries for a transient network\-filesystem error (default: 3)
+
+Applies to reading an entry\*(Aqs metadata and to listing a directory, when they fail with a timeout, a stale NFS handle, or an interrupted call. Permission errors and missing files are never retried. 0 disables retries.
+.TP
+\fB\-\-retry\-delay\fR \fI<MS>\fR [default: 50]
+Delay before the first retry in milliseconds; each later one doubles
 .TP
 \fB\-\-show\-atime\fR
 Show last access time (atime) and access age in days
@@ -113,6 +131,11 @@ Only show entries modified at or after TIME (implies \-\-show\-mtime)
 
 Same TIME forms as \-\-modified\-before. A directory is shown when anything beneath it was modified since TIME. Give both flags for a window.
 .TP
+\fB\-\-types\fR
+Summarise space by file type (extension) after the listing
+
+The largest types and their share of the scanned bytes, on stderr (and in `summary.types` with \-\-format json). Judged by file name only: no file is opened.
+.TP
 \fB\-\-min\-size\fR \fI<SIZE>\fR
 Hide entries smaller than SIZE (e.g. 10MB, 1.5GiB, 4096)
 
@@ -127,6 +150,11 @@ The upper\-bound counterpart to `\-\-min\-size`, with the same units. A display 
 Write an HTML stocktake report to FILE instead of printing a table
 
 Scans every `\-\-source` (or PATH, if no sources are given) and reports storage, inodes, and access age per owner and per source. Implies owner resolution; `\-\-depth`, `\-\-sort`, `\-\-older\-than`, and `\-\-min\-size` do not apply. `\-\-purge\-days` sets the "not accessed" threshold.
+.TP
+\fB\-\-compare\fR \fI<OLD.json>\fR
+Compare this scan with an earlier JSON scan instead of listing it
+
+Prints what grew, shrank, appeared or vanished since OLD.json, in the \-\-format chosen (table by default), like `rudu diff`. Only the rows this scan displays are compared, so match the earlier scan\*(Aqs \-\-depth.
 .TP
 \fB\-\-source\fR \fI<[LABEL=]PATH>...\fR
 Data sources for \-\-report: directories to scan, as PATH or LABEL=PATH
@@ -163,6 +191,12 @@ Path to scan (defaults to current directory)
 rudu\-rm(1)
 Delete directory trees, or the files in them matching filters, in parallel
 .TP
+rudu\-diff(1)
+Compare two JSON scans: what grew, shrank, appeared or vanished
+.TP
+rudu\-dupes(1)
+Find duplicate files: identical contents under different names
+.TP
 rudu\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH VERSION
@@ -194,6 +228,18 @@ One HTML page summarising several projects by owner, size, inodes and access age
 .TP
 \fBrudu /lustre/big \-\-memory\-limit 900 \-\-no\-cache\fR
 Stay inside a 1 GB batch job memory limit.
+.TP
+\fBrudu /scratch/ab12 \-\-memory\-limit auto\fR
+Inside a Slurm or PBS job: stay under 90% of the job's cgroup memory limit.
+.TP
+\fBrudu /g/data/ab12 \-\-count\-only \-\-depth 2 \-\-sort size\fR
+Which directories use the most inodes, without a stat per file.
+.TP
+\fBrudu /g/data/ab12 \-\-depth 2 \-\-compare last\-week.json\fR
+What grew, shrank, appeared or vanished since an earlier JSON scan.
+.TP
+\fBrudu /g/data/ab12 \-\-types\fR
+Space by file type (extension), after the listing.
 .SH ENVIRONMENT
 .TP
 \fBRUDU_CACHE_DIR\fR

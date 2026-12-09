@@ -48,7 +48,10 @@ columns at the end; earlier columns kept their positions.)
 
 The same filters apply as for the table: `--depth`, `--sort`, `--min-size`,
 `--max-size`, `--older-than`, `--modified-before`, `--modified-since` and
-`--show-files`.
+`--no-files`.
+
+With `--count-only` (see [Counting inodes](inodes.md)) the size columns are
+empty and `inodes` holds each directory's recursive count.
 
 ## JSON
 

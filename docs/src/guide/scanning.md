@@ -53,7 +53,7 @@ $ rudu project --depth 2 --sort size
 |------|--------|
 | `--depth N` | Only show entries up to N levels below `PATH`. Deeper entries are still counted in their parents' sizes. |
 | `--sort size` | Largest first. The default is `--sort name`. |
-| `--show-files false` | Show directories only. |
+| `--no-files` | Show directories only (replaces `--show-files false`, deprecated). |
 | `--min-size SIZE`, `--max-size SIZE` | Hide entries outside a size range (see [Filtering by size](size-filters.md)). |
 | `--older-than DAYS` | Only entries not accessed for DAYS days (see [Access age](access-age.md)). |
 
@@ -66,7 +66,7 @@ numbers as a full listing.
 | Flag | Adds |
 |------|------|
 | `--show-owner` | The username owning each entry. |
-| `--show-inodes` | For each directory, the number of entries directly inside it (files and subdirectories). |
+| `--show-inodes` | For each directory, the number of entries directly inside it (files and subdirectories). For the recursive count, see [Counting inodes](inodes.md). |
 | `--show-atime` | Last access date, age in days, and bytes at risk of a purge (see [Access age](access-age.md)). |
 
 ```console
@@ -77,6 +77,33 @@ $ rudu project --depth 1 --sort size --show-owner --show-inodes
 [DIR]  12.29 kB     sam        1      config
 [DIR]  8.19 kB      sam        1      docs
 ```
+
+## Space by file type
+
+`--types` adds a summary to stderr after the listing: the 15 file types using
+the most space, by extension, and the rest as `(other)`.
+
+```console
+$ rudu /g/data/ab12 --depth 0 --types
+...
+Space by file type (extension):
+  nc               1.84 TB  71.2%      12,408 files
+  zarr           402.11 GB  15.6%     310,221 files
+  tar.gz         150.02 GB   5.8%          41 files
+  (none)          88.40 GB   3.4%       9,130 files
+  ...
+```
+
+The type is judged from the file name alone (no file is opened), with
+compressed tarballs kept whole (`tar.gz`). Hard links count once. With
+`--format json` the same table is in `summary.types`, and every
+[stocktake report](reports.md) includes it.
+
+## Live progress
+
+On a terminal, the spinner shows how far the scan has got: entries found while
+listing directories, then entries read out of the total. Nothing is shown when
+stderr is not a terminal (in a batch job's log, say).
 
 ## Threads
 

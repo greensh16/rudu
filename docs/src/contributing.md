@@ -26,11 +26,11 @@ cargo install mdbook
 mdbook serve docs --open      # live preview at http://localhost:3000
 ```
 
-Three files are **generated** from the clap definitions in `src/cli.rs` and
+These files are **generated** from the clap definitions in `src/cli.rs` and
 must not be edited by hand:
 
-- `man/rudu.1`
-- `man/rudu-rm.1`
+- `man/rudu.1`, and one `man/rudu-SUBCOMMAND.1` per subcommand (`rm`, `diff`,
+  `dupes`)
 - `docs/src/reference/cli.md`
 
 After changing a flag, its help text, or the version in `Cargo.toml`, run:

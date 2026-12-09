@@ -310,10 +310,35 @@ pub fn get_dir_metadata(path: &Path) -> Option<DirMetadata> {
     lstat_metadata(path).ok()
 }
 
-/// How many times a transient `lstat` failure is retried, and the first delay.
-/// Delays double: 50, 100, 200 ms — at most 350 ms spent on one entry.
-const LSTAT_RETRIES: u32 = 3;
-const LSTAT_BACKOFF: std::time::Duration = std::time::Duration::from_millis(50);
+/// Default number of retries for a transient failure (`--retries`).
+pub const DEFAULT_RETRIES: u32 = 3;
+/// Default first retry delay in ms (`--retry-delay`); later delays double:
+/// 50, 100, 200 ms by default, at most 350 ms spent on one entry.
+pub const DEFAULT_RETRY_DELAY_MS: u64 = 50;
+
+static RETRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(DEFAULT_RETRIES);
+static RETRY_DELAY_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DEFAULT_RETRY_DELAY_MS);
+
+/// Sets how transient `lstat` and directory-listing failures are retried
+/// (`--retries`, `--retry-delay`). Process-wide; set once at startup.
+pub fn set_retry_policy(retries: u32, first_delay_ms: u64) {
+    RETRIES.store(retries, std::sync::atomic::Ordering::Relaxed);
+    RETRY_DELAY_MS.store(first_delay_ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many times a transient failure is retried.
+pub fn retries() -> u32 {
+    RETRIES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The delay before retry number `attempt` (0-based): the first delay,
+/// doubled each time, capped at 60 s.
+pub fn retry_delay(attempt: u32) -> std::time::Duration {
+    let first = RETRY_DELAY_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let ms = first.saturating_mul(1u64 << attempt.min(20)).min(60_000);
+    std::time::Duration::from_millis(ms)
+}
 
 /// `lstat` retries performed so far in this process (see [`lstat_metadata`]).
 static LSTAT_RETRY_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -329,7 +354,7 @@ pub fn lstat_retries() -> u64 {
 ///
 /// `EIO` is deliberately not retried: on a failing disk it is permanent, and a
 /// tree of unreadable files would spend 350 ms on each.
-fn is_transient(err: &std::io::Error) -> bool {
+pub fn is_transient(err: &std::io::Error) -> bool {
     matches!(
         err.raw_os_error(),
         Some(libc::EINTR | libc::EAGAIN | libc::ETIMEDOUT | libc::ESTALE)
@@ -341,7 +366,8 @@ fn is_transient(err: &std::io::Error) -> bool {
 /// On network filesystems an `lstat` can fail transiently — a soft-mounted
 /// NFS server timing out, a handle going stale under a concurrent rename — and
 /// without a retry the entry would be counted as zero bytes. Transient errors
-/// (see `is_transient`) are retried up to three times with exponential backoff;
+/// (see `is_transient`) are retried with exponential backoff, three times
+/// from 50 ms by default (`--retries`, `--retry-delay`);
 /// anything else (permission denied, not found) fails at once. The success
 /// path costs nothing extra.
 pub fn lstat_metadata(path: &Path) -> std::io::Result<DirMetadata> {
@@ -352,11 +378,11 @@ pub fn lstat_metadata(path: &Path) -> std::io::Result<DirMetadata> {
     let mut attempt = 0;
     while unsafe { libc_lstat(c_path.as_ptr(), stat_buf.as_mut_ptr()) } != 0 {
         let err = std::io::Error::last_os_error();
-        if attempt == LSTAT_RETRIES || !is_transient(&err) {
+        if attempt >= retries() || !is_transient(&err) {
             return Err(err);
         }
         LSTAT_RETRY_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        std::thread::sleep(LSTAT_BACKOFF * 2u32.pow(attempt));
+        std::thread::sleep(retry_delay(attempt));
         attempt += 1;
     }
 
@@ -594,6 +620,29 @@ pub fn path_hash(path: &Path) -> u64 {
     let mut hasher = Fnv1aHasher::default();
     path.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn default_retry_delays_double_from_50ms() {
+        // Lib tests never call set_retry_policy, so the defaults hold.
+        let ms = |a| retry_delay(a).as_millis();
+        assert_eq!((ms(0), ms(1), ms(2)), (50, 100, 200));
+        assert_eq!(retries(), DEFAULT_RETRIES);
+        assert_eq!(ms(40), 60_000, "capped");
+    }
+
+    #[test]
+    fn only_transient_errors_are_retried() {
+        let e = std::io::Error::from_raw_os_error;
+        assert!(is_transient(&e(libc::ESTALE)));
+        assert!(is_transient(&e(libc::ETIMEDOUT)));
+        assert!(!is_transient(&e(libc::EIO)));
+        assert!(!is_transient(&e(libc::EACCES)));
+    }
 }
 
 #[cfg(test)]

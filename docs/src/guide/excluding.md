@@ -60,7 +60,7 @@ stop matching `du`. And on shared storage, a directory called `target` or
 | You want | Use |
 |----------|-----|
 | Don't count it, and don't spend time reading it | `--exclude` |
-| Count it, but don't list it | `--depth`, `--min-size`, `--max-size`, `--show-files false` |
+| Count it, but don't list it | `--depth`, `--min-size`, `--max-size`, `--no-files` |
 
 ## With `rudu rm`
 

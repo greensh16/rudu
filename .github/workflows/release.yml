@@ -195,7 +195,7 @@ jobs:
       # suite fails if they are stale), so the tagged tree already has the
       # right ones; attach them alongside the binaries.
       - name: Add man pages
-        run: cp man/rudu.1 man/rudu-rm.1 dist/
+        run: cp man/*.1 dist/
 
       - name: Create release
         uses: softprops/action-gh-release@v2

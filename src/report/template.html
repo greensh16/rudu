@@ -199,6 +199,14 @@ footer code { font-family: var(--mono); overflow-wrap: anywhere; }
   </section>
 
   <section>
+    <h2 id="types-h">By file type</h2>
+    <div class="panel">
+      <div class="projects" id="types"></div>
+      <p class="note">Judged by file name extension; no file is opened. Hard-linked files count once.</p>
+    </div>
+  </section>
+
+  <section>
     <details class="panel" id="tbl-details">
       <summary id="tbl-summary">Full table</summary>
       <div class="tablewrap"><table id="table"></table></div>
@@ -291,6 +299,19 @@ footer code { font-family: var(--mono); overflow-wrap: anywhere; }
       <span class="pnum"><b>${human(x.bytes)}</b> · ${pct(x.stale, x.bytes)}% old<br>${compact(x.inodes)} inodes</span>
     </div>`;
   }).join("");
+
+  // File types: one bar each, scaled to the largest.
+  const tMax = Math.max(1, ...D.types.map(t => t.bytes));
+  const tTot = D.types.reduce((s, t) => s + t.bytes, 0);
+  $("types").innerHTML = D.types.map(t => `<div class="prow">
+      <span class="pname mono">${esc(t.ext)}</span>
+      <div class="track" style="height:20px">
+        <div class="bar" style="top:2px;width:100%">
+          <div class="segm end" style="left:0;width:max(1px, ${100 * t.bytes / tMax}%);background:var(--recent)"></div>
+        </div>
+      </div>
+      <span class="pnum"><b>${human(t.bytes)}</b> · ${pct(t.bytes, tTot)}%<br>${compact(t.files)} files</span>
+    </div>`).join("") || `<p class="note">No files.</p>`;
 
   // Owner chart state
   const state = { measure: "storage", colour: "project", all: false, q: "", sortKey: null, sortDir: -1 };

@@ -10,6 +10,9 @@ site-url = "/rudu/"
 git-repository-url = "https://github.com/greensh16/rudu"
 edit-url-template = "https://github.com/greensh16/rudu/edit/main/docs/{path}"
 no-section-label = true
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["theme/sgreen.css"]
 
 [output.html.search]
 limit-results = 20

@@ -36,14 +36,16 @@ downloaded binary, run `xattr -d com.apple.quarantine rudu`.
 
 ### Man pages
 
-Releases also include the man pages `rudu.1` and `rudu-rm.1`. Put them in a
+Releases also include the man pages `rudu.1`, `rudu-rm.1`, `rudu-diff.1` and
+`rudu-dupes.1`. Put them in a
 `man1` directory on your `MANPATH`:
 
 ```bash
 mkdir -p ~/.local/share/man/man1
 cd ~/.local/share/man/man1
-curl -LO https://github.com/greensh16/rudu/releases/latest/download/rudu.1
-curl -LO https://github.com/greensh16/rudu/releases/latest/download/rudu-rm.1
+for page in rudu rudu-rm rudu-diff rudu-dupes; do
+  curl -LO "https://github.com/greensh16/rudu/releases/latest/download/$page.1"
+done
 man rudu
 ```
 

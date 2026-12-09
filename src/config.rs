@@ -37,7 +37,7 @@
 use crate::cli::Args;
 use anyhow::{Context, Result, bail};
 use clap::parser::ValueSource;
-use clap::{ArgAction, CommandFactory, FromArgMatches, Parser};
+use clap::{ArgAction, CommandFactory, FromArgMatches};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -109,6 +109,8 @@ pub struct Loaded {
     pub applied: Vec<String>,
     /// Where they came from, e.g. `~/.rudu.toml, preset hpc`.
     pub origin: String,
+    /// Warnings for flags that change in v2.0.0 (see [`deprecations`]).
+    pub deprecations: Vec<String>,
 }
 
 /// The config file used when `--config` is not given: `$RUDU_CONFIG`, else
@@ -152,6 +154,7 @@ where
         args,
         applied: Vec::new(),
         origin: String::new(),
+        deprecations: deprecations(&matches),
     };
     if plain.command.is_some() || plain.init_config {
         return Ok(unchanged(plain));
@@ -235,19 +238,85 @@ where
     full.extend(applied.iter().map(OsString::from));
     full.extend_from_slice(&argv[split..]);
 
-    let args = Args::try_parse_from(&full).map_err(|e| {
+    let with_config = |e: clap::Error| {
         anyhow::anyhow!(
             "{} (with {}: {})",
             e.to_string().trim_end().trim_start_matches("error: "),
             origin,
             applied.join(" ")
         )
-    })?;
+    };
+    let full_matches = Args::command()
+        .try_get_matches_from(&full)
+        .map_err(with_config)?;
+    let args = Args::from_arg_matches(&full_matches).map_err(with_config)?;
     Ok(Loaded {
         args,
+        deprecations: deprecations(&full_matches),
         applied,
         origin,
     })
+}
+
+/// Warnings for flags used on this run that change in v2.0.0, each naming
+/// the replacement. Empty when nothing deprecated was used.
+///
+/// Values from the config file count too: they are the same flags.
+pub fn deprecations(matches: &clap::ArgMatches) -> Vec<String> {
+    let mut out = Vec::new();
+    let given = |m: &clap::ArgMatches, id: &str| {
+        matches!(
+            m.value_source(id),
+            Some(ValueSource::CommandLine | ValueSource::EnvVariable)
+        )
+    };
+    // `--exclude a b` (several values after one flag) becomes an error: today
+    // it swallows a following path, as in `--exclude .git /data`.
+    let sub = matches.subcommand().map(|(_, m)| m);
+    for m in std::iter::once(matches).chain(sub) {
+        if m.try_get_raw_occurrences("exclude")
+            .ok()
+            .flatten()
+            .is_some_and(|mut occ| occ.any(|values| values.count() > 1))
+        {
+            out.push(
+                "--exclude with several values (--exclude a b): \
+                 v2.0.0 takes one value per flag, so repeat it (--exclude a --exclude b)"
+                    .to_string(),
+            );
+        }
+    }
+    if sub.is_some() {
+        return out;
+    }
+    if given(matches, "show_files") {
+        out.push("--show-files: v2.0.0 removes it; use --no-files to hide files".to_string());
+    }
+    if given(matches, "output")
+        && !given(matches, "format")
+        && let Some(path) = matches.get_one::<PathBuf>("output")
+        && !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+    {
+        out.push(format!(
+            "--output without --format writes CSV; v2.0.0 chooses the format from the \
+             file extension instead. Add --format csv to keep CSV in {}",
+            path.display()
+        ));
+    }
+    for (id, flag) in [
+        ("threads_strategy", "--threads-strategy"),
+        ("memory_check_interval_ms", "--memory-check-interval-ms"),
+    ] {
+        if given(matches, id) {
+            out.push(format!(
+                "{flag} is an undocumented experimental flag and is removed or replaced \
+                 in v2.0.0"
+            ));
+        }
+    }
+    out
 }
 
 /// A parsed config file.
@@ -413,6 +482,44 @@ mod tests {
         ];
         full.extend(argv.iter().map(|s| s.to_string()));
         parse_from(full)
+    }
+
+    #[test]
+    fn test_deprecations_name_each_flag_that_changes_in_2_0() {
+        let warn = |argv: &[&str]| {
+            let mut full = vec!["rudu", "--no-config"];
+            full.extend_from_slice(argv);
+            parse_from(full).unwrap().deprecations
+        };
+        assert!(warn(&[]).is_empty());
+        assert!(warn(&["--exclude", "a", "--exclude=b", "/data"]).is_empty());
+        assert!(warn(&["--output", "x.csv"]).is_empty());
+        assert!(warn(&["--output", "x.json", "--format", "json"]).is_empty());
+        assert!(warn(&["--no-files"]).is_empty());
+
+        let all = warn(&[
+            "--exclude",
+            "a",
+            "b",
+            "--show-files",
+            "false",
+            "--output",
+            "x.out",
+            "--memory-check-interval-ms",
+            "100",
+        ]);
+        assert_eq!(all.len(), 4, "{all:#?}");
+        assert!(all[0].contains("--exclude"));
+        assert!(all[1].contains("--no-files"));
+        assert!(all[2].contains("--format csv"));
+        assert!(all[3].contains("--memory-check-interval-ms"));
+
+        // Subcommands too, and values from the config file.
+        let rm = parse_from(["rudu", "rm", "x", "--exclude", "a", "b"]).unwrap();
+        assert_eq!(rm.deprecations.len(), 1);
+        let loaded = with_config("[defaults]\nshow-files = false\n", &[]).unwrap();
+        assert_eq!(loaded.deprecations.len(), 1);
+        assert!(!loaded.args.show_files);
     }
 
     #[test]

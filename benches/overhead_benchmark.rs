@@ -43,8 +43,8 @@ fn memory_monitoring_overhead_benchmark(c: &mut Criterion) {
         sort: SortKey::Size,
         show_files: false,
         show_inodes: true,
-        no_cache: true,           // Disable cache to ensure consistent benchmark
-        memory_limit: Some(1000), // 1GB limit (generous for this test)
+        no_cache: true, // Disable cache to ensure consistent benchmark
+        memory_limit: Some(rudu::cli::MemoryLimit::Mb(1000)), // 1GB limit (generous for this test)
         ..Default::default()
     };
 
@@ -110,8 +110,8 @@ fn memory_monitoring_accuracy_benchmark(c: &mut Criterion) {
         show_files: false,
         show_inodes: true,
         no_cache: true,
-        memory_limit: Some(50), // Very low limit to test monitoring accuracy
-        memory_check_interval_ms: 100, // Frequent checks for accuracy
+        memory_limit: Some(rudu::cli::MemoryLimit::Mb(50)), // Very low limit to test monitoring accuracy
+        memory_check_interval_ms: 100,                      // Frequent checks for accuracy
         ..Default::default()
     };
 
@@ -150,7 +150,7 @@ fn memory_check_interval_tuning_benchmark(c: &mut Criterion) {
         show_files: false,
         show_inodes: true,
         no_cache: true,
-        memory_limit: Some(2000), // Large enough to not interfere
+        memory_limit: Some(rudu::cli::MemoryLimit::Mb(2000)), // Large enough to not interfere
         ..Default::default()
     };
 
@@ -203,8 +203,8 @@ fn one_percent_overhead_validation_benchmark(c: &mut Criterion) {
         sort: SortKey::Size,
         show_files: false,
         show_inodes: true,
-        no_cache: true,           // Disable cache for consistent measurements
-        memory_limit: Some(4000), // High limit to avoid triggering limits
+        no_cache: true, // Disable cache for consistent measurements
+        memory_limit: Some(rudu::cli::MemoryLimit::Mb(4000)), // High limit to avoid triggering limits
         ..Default::default()
     };
 

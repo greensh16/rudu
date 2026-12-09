@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex};
 // declared its own copies of every module, compiling the whole tree twice
 // and giving the binary distinct copies of library statics.
 use rudu::atime;
-use rudu::cli::{Args, Command, OutputFormat, RmArgs};
+use rudu::cli::{Args, Command, DiffArgs, DupesArgs, MemoryLimit, OutputFormat, RmArgs};
 use rudu::data::{EntryType, FileEntry};
 use rudu::filter::process_entries;
 use rudu::metrics::{
@@ -44,7 +44,7 @@ use rudu::utils::{
     AUTO_EXCLUDES, NETWORK_FS_THREADS, build_exclude_matcher, expand_exclude_patterns,
     network_fs_type, with_auto_excludes,
 };
-use rudu::{config, interrupt, memory, mtime, output, remove, report};
+use rudu::{cgroup, config, diff, dupes, interrupt, memory, mtime, output, remove, report};
 
 /// Sets up the thread pool configuration based on CLI arguments.
 ///
@@ -106,6 +106,51 @@ fn network_fs_threads(roots: &[&Path], n: usize) -> Option<usize> {
         n
     );
     Some(n)
+}
+
+/// The memory limit in MB this run enforces, resolving `--memory-limit auto`
+/// against the cgroup limit, and saying on stderr what was chosen.
+///
+/// Without `--memory-limit`, a cgroup limit below the machine's RAM (a batch
+/// job, a container) earns a one-line note: going past it gets rudu killed
+/// with no output at all, which `--memory-limit` turns into partial results.
+fn resolve_memory_limit(requested: Option<MemoryLimit>) -> Option<u64> {
+    let human = |bytes: u64| humansize::format_size(bytes, humansize::BINARY);
+    match requested {
+        Some(MemoryLimit::Mb(mb)) => Some(mb),
+        Some(MemoryLimit::Auto) => match cgroup::memory_limit() {
+            Some(limit) => {
+                let mb = cgroup::auto_limit_mb(limit.bytes);
+                eprintln!(
+                    "--memory-limit auto: {} MB, {}% of the {} cgroup limit ({})",
+                    mb,
+                    cgroup::AUTO_PERCENT,
+                    human(limit.bytes),
+                    limit.source.display()
+                );
+                Some(mb)
+            }
+            None => {
+                eprintln!("--memory-limit auto: no cgroup memory limit found, so none is applied");
+                None
+            }
+        },
+        None => {
+            if let Some(limit) = cgroup::memory_limit() {
+                let mut system = sysinfo::System::new();
+                system.refresh_memory();
+                if limit.bytes < system.total_memory() {
+                    eprintln!(
+                        "Note: this job may use at most {} of memory (cgroup limit); \
+                         add --memory-limit auto to stop early with partial results \
+                         instead of being killed",
+                        human(limit.bytes)
+                    );
+                }
+            }
+            None
+        }
+    }
 }
 
 /// `rudu rm`: validates every path, then removes (or, without `--yes`,
@@ -309,6 +354,84 @@ fn run_report(
     Ok(())
 }
 
+/// `rudu diff OLD.json NEW.json`.
+fn run_diff(d: &DiffArgs) -> Result<()> {
+    let view = diff::View::from_args(d)?;
+    let old = diff::Snapshot::load(&d.old)?;
+    let new = diff::Snapshot::load(&d.new)?;
+    let result = diff::compare(&old, &new)?;
+    diff::render(&old, &new, &result, &view)
+}
+
+/// Threads `rudu dupes` reads with by default on a network filesystem: data
+/// reads go to the storage servers, which a whole node's cores would swamp.
+const DUPES_NETWORK_THREADS: usize = 4;
+
+/// `rudu dupes PATH...`.
+fn run_dupes(d: &DupesArgs) -> Result<()> {
+    for p in &d.paths {
+        anyhow::ensure!(p.is_dir(), "{} is not a directory", p.display());
+    }
+    let format = match (d.format, &d.output) {
+        (Some(OutputFormat::Table), Some(_)) => anyhow::bail!(
+            "--format table writes to the terminal; use --format csv or --format json with --output"
+        ),
+        (Some(f), _) => f,
+        (None, Some(p)) if p.extension().is_some_and(|e| e == "json") => OutputFormat::Json,
+        (None, Some(_)) => OutputFormat::Csv,
+        (None, None) => OutputFormat::Table,
+    };
+    let roots: Vec<&Path> = d.paths.iter().map(PathBuf::as_path).collect();
+    let threads = match d.threads {
+        Some(0) => anyhow::bail!("--threads must be greater than 0"),
+        Some(n) => n,
+        None => network_fs_threads(&roots, DUPES_NETWORK_THREADS)
+            .unwrap_or_else(|| num_cpus::get().min(NETWORK_FS_THREADS)),
+    };
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .context("Failed to configure thread pool")?;
+
+    let opts = dupes::Options {
+        min_size: d.min_size.unwrap_or(1),
+        exclude: d.exclude.clone(),
+        estimate: d.estimate,
+        progress: true,
+    };
+    let report = dupes::run(&d.paths, &opts)?;
+    if !d.estimate {
+        let sink: Box<dyn std::io::Write> = match &d.output {
+            Some(p) => Box::new(
+                std::fs::File::create(p).with_context(|| format!("creating {}", p.display()))?,
+            ),
+            None => Box::new(std::io::stdout().lock()),
+        };
+        let mut out = std::io::BufWriter::new(sink);
+        dupes::write(&report, format, d.limit, &mut out)?;
+        std::io::Write::flush(&mut out)?;
+    }
+    eprint!("{}", dupes::render_summary(&report));
+    Ok(())
+}
+
+/// `--compare OLD.json`: the scan just run against an earlier one.
+fn run_compare(old: &diff::Snapshot, entries: &[FileEntry], args: &Args, now: u64) -> Result<()> {
+    let generated = chrono::DateTime::from_timestamp(now as i64, 0).map(|t| t.to_rfc3339());
+    let new = diff::Snapshot::from_entries(entries, args, generated);
+    let result = diff::compare(old, &new)?;
+    let format = args.output_format()?;
+    let view = diff::View {
+        min_change: 0,
+        // A terminal gets the top 50; a file gets everything.
+        limit: if format == OutputFormat::Table { 50 } else { 0 },
+        depth: None,
+        format,
+        output: args.output.clone(),
+    };
+    diff::render(old, &new, &result, &view)
+}
+
 /// `--init-config`: writes the starter config file and says where.
 fn run_init_config(args: &Args) -> Result<()> {
     let path = args
@@ -326,9 +449,19 @@ fn main() -> Result<()> {
         mut args,
         applied: config_flags,
         origin: config_origin,
+        deprecations,
     } = config::parse()?;
-    if let Some(Command::Rm(rm)) = args.command.take() {
-        return run_rm(rm);
+    for warning in &deprecations {
+        eprintln!("Warning: {warning}");
+    }
+    if args.no_files {
+        args.show_files = false;
+    }
+    match args.command.take() {
+        Some(Command::Rm(rm)) => return run_rm(rm),
+        Some(Command::Diff(d)) => return run_diff(&d),
+        Some(Command::Dupes(d)) => return run_dupes(&d),
+        None => {}
     }
     if args.init_config {
         return run_init_config(&args);
@@ -343,9 +476,16 @@ fn main() -> Result<()> {
         args.show_mtime = true;
     }
     let args = args;
+    rudu::utils::set_retry_policy(args.retries, args.retry_delay);
     let root = &args.path;
-    // Reject `--format table --output FILE` before a potentially long scan.
+    // Reject `--format table --output FILE` before a potentially long scan,
+    // and read the --compare baseline now, so a bad path fails at once.
     args.output_format()?;
+    let compare_with = args
+        .compare
+        .as_deref()
+        .map(diff::Snapshot::load)
+        .transpose()?;
 
     // One reference instant for the whole report: ages computed at different
     // points of a long scan would otherwise disagree across rows.
@@ -386,9 +526,11 @@ fn main() -> Result<()> {
         None
     };
 
+    let memory_limit_mb = resolve_memory_limit(args.memory_limit);
+
     // Apply conservative thread settings if memory limit is specified
     let mut modified_args = args.clone();
-    if args.memory_limit.is_some() && args.threads.is_none() {
+    if memory_limit_mb.is_some() && args.threads.is_none() {
         // Use at most 2 threads in HPC mode to reduce memory pressure
         modified_args.threads = Some(std::cmp::min(2, num_cpus::get()));
         eprintln!(
@@ -426,7 +568,7 @@ fn main() -> Result<()> {
     }
 
     // Create memory monitor if memory limit is specified
-    let memory_monitor = if let Some(memory_limit_mb) = modified_args.memory_limit {
+    let memory_monitor = if let Some(memory_limit_mb) = memory_limit_mb {
         eprintln!("Memory limit set to {} MB", memory_limit_mb);
         eprintln!(
             "WARNING: HPC mode: Using conservative settings for resource-constrained environments"
@@ -458,7 +600,9 @@ fn main() -> Result<()> {
         None
     };
 
-    let scan_result = if memory_monitor.is_some() {
+    let scan_result = if args.count_only {
+        scan::count_only(root, &modified_args, &exclude_matcher, modified_args.sort)?
+    } else if memory_monitor.is_some() {
         scan::scan_files_and_dirs_with_memory_monitor(
             root,
             &modified_args,
@@ -474,7 +618,7 @@ fn main() -> Result<()> {
     if scan_result.memory_limit_hit {
         eprintln!(
             "WARNING: Memory limit reached ({} MB). Showing partial results.",
-            modified_args.memory_limit.unwrap()
+            memory_limit_mb.unwrap_or_default()
         );
     }
 
@@ -512,6 +656,11 @@ fn main() -> Result<()> {
     if args.show_mtime {
         mtime::apply_rollup(&mut scan_entries, root);
     }
+    let type_totals = args.types.then(|| {
+        let mut b = rudu::types::Breakdown::default();
+        b.add_all(&scan_entries);
+        b.top(rudu::types::SUMMARY_TYPES)
+    });
     let age_summary = if args.show_atime {
         Some(atime::summarize(&scan_entries, args.purge_days, now))
     } else {
@@ -519,15 +668,30 @@ fn main() -> Result<()> {
     };
 
     // Whole-scan totals for `--format json`, also taken before filtering.
-    let totals = output::json::ScanTotals {
-        total_bytes: scan_entries
+    let root_inodes = if args.count_only {
+        scan_entries
             .iter()
             .find(|e| e.path == *root)
-            .map_or(0, |e| e.size),
-        files: scan_entries
-            .iter()
-            .filter(|e| e.entry_type == EntryType::File)
-            .count() as u64,
+            .and_then(|e| e.inodes)
+    } else {
+        None
+    };
+    let totals = output::json::ScanTotals {
+        total_bytes: (!args.count_only).then(|| {
+            scan_entries
+                .iter()
+                .find(|e| e.path == *root)
+                .map_or(0, |e| e.size)
+        }),
+        total_inodes: root_inodes,
+        // --count-only returns directories only; every other inode is a leaf.
+        files: match root_inodes {
+            Some(total) => total.saturating_sub(scan_entries.len() as u64),
+            None => scan_entries
+                .iter()
+                .filter(|e| e.entry_type == EntryType::File)
+                .count() as u64,
+        },
         dirs: scan_entries
             .iter()
             .filter(|e| e.entry_type == EntryType::Dir)
@@ -555,13 +719,20 @@ fn main() -> Result<()> {
         totals: &totals,
         age_summary: age_summary.as_ref(),
         errors: &scan_result.errors,
+        types: type_totals.as_deref(),
     };
-    output_results(&processed_entries, &args, root, now, &json_ctx)?;
+    match &compare_with {
+        Some(old) => run_compare(old, &processed_entries, &args, now)?,
+        None => output_results(&processed_entries, &args, root, now, &json_ctx)?,
+    }
 
     // Summary goes to stderr, like the banner and cache statistics, so it never
     // contaminates a piped table or a CSV stream on stdout.
     if let Some(summary) = age_summary {
         eprint!("{}", atime::render_summary(&summary, args.purge_days));
+    }
+    if let Some(types) = &type_totals {
+        eprint!("{}", rudu::types::render_summary(types));
     }
     if let Some(warning) = scan_result.errors.render_warning() {
         eprint!("{}", warning);

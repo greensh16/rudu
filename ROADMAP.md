@@ -1,14 +1,37 @@
-# rudu Roadmap — v1.8.0 → v2.0.0
+# rudu Roadmap — v1.8.0 → v2.1.0
 
 Current release: **v1.8.0**
 
-Each minor version below represents a focused release theme. Patch releases (e.g. v1.8.x) will carry bug fixes and small improvements between minors. Breaking changes are reserved for v2.0.0.
+rudu is a `du` for shared HPC storage: metadata-only scans that are gentle on
+Lustre and NFS, numbers that match `du`, and static binaries that run on old
+enterprise Linux. The plan below keeps to that. It was revised after v1.8.0:
+v1.10.0 and v1.11.0 were folded into v1.9.0, the Interactive TUI moved to
+v2.1.0 to build on the v2.0.0 library, and items that conflicted with those
+constraints were reshaped or dropped. Each change is explained under
+[What changed in this revision](#what-changed-in-this-revision).
 
-Shipped work is summarised below; see `CHANGELOG.md` for details. Work that slipped from its planned release has been carried forward rather than deleted, so each theme below is shifted later than in the original plan — two minor versions, after v1.7.0 shipped parallel deletion in place of its planned theme.
+Each minor version has one theme. Patch releases (e.g. v1.9.x) carry bug fixes
+between minors. Breaking changes wait for v2.0.0 and are announced with
+deprecation warnings in v1.9.0 first.
+
+**Ground rules for every release**, from lessons already paid for:
+
+- **Metadata only by default.** A normal scan never reads file contents. Anything
+  that does is a separate, explicit command.
+- **Totals match `du`.** Display options hide rows; only `--exclude` changes
+  totals.
+- **Static musl release binaries stay.** No feature may need `dlopen`, a
+  system library, or a newer glibc.
+- **Gentle on shared filesystems.** No new per-file syscalls on the default
+  path, and thread caps on network filesystems stay.
+- **Measured.** The `perf` CI gate (scan +20%, JSON vs CSV +10%) applies to
+  every change.
 
 ---
 
 ## Shipped
+
+Summaries of what each release delivered; `CHANGELOG.md` has the details.
 
 ### v1.5.0 — Access Age & Size Filtering
 
@@ -75,86 +98,219 @@ Every planned item shipped; see `CHANGELOG.md`.
 **Reliability**
 - **Structured error reporting** — unreadable entries are counted by kind, warned about on stderr, and reported in JSON `summary.errors`; before, they were silently dropped
 - **Graceful Ctrl+C, and `SIGTERM`** — partial results are written and flagged; exit status 130/143. `SIGTERM` covers batch jobs hitting walltime
-- **Network filesystem retry** — scoped down from the plan: transient `lstat` failures (`ETIMEDOUT`, `ESTALE`, `EINTR`, `EAGAIN`) are retried up to 3 times with 50/100/200 ms backoff. Directory listings are not retried, and nothing is configurable; configurable timeouts and retry counts remain in v1.11.0
+- **Network filesystem retry** — scoped down from the plan: transient `lstat` failures (`ETIMEDOUT`, `ESTALE`, `EINTR`, `EAGAIN`) are retried up to 3 times with 50/100/200 ms backoff. Directory listings are not retried, and nothing is configurable; configurable retries are planned for v1.9.0
 
 ---
 
-## v1.9.0 — Interactive TUI
+## v1.9.0 — HPC Operations
 
-*Theme: explore large directory trees without running rudu repeatedly.*
+*Theme: the jobs HPC users actually run against quotas, purges and batch
+limits. Combines the useful parts of the former v1.10.0 and v1.11.0; the
+Interactive TUI, previously planned here, moved to
+[v2.1.0](#v210--interactive-tui).*
 
-- `--interactive` launches a full-screen terminal UI (built on `ratatui`)
-- Tree navigation with arrow keys; Enter to descend, Backspace to go up
-- Live re-sort by size or name, live filter by `--min-size` and `--exclude` pattern
-- Press `/` to search by path fragment
-- Press `x` to mark a directory excluded from the current view
-- Press `e` to export the current view to CSV or JSON
-- Memory and scan-progress indicator in the status bar
-- `--interactive` is a feature flag in `Cargo.toml`; binary size unaffected when not compiled in
+**Status: implemented, not yet released** (see `CHANGELOG.md`,
+"Unreleased"). Two items changed during implementation; both are marked
+below.
+
+### Fixes and groundwork
+
+- **Fix: `--show-inodes` after a cache written without it** shows 0 for every
+  directory (known issue since 1.7.0, in the troubleshooting page). Cache
+  inode counts always, as atime already is.
+- **Scan progress counters**: atomics in `src/progress.rs` (entries walked, entries
+  `lstat`ed, current phase) that a caller can read while the scan runs.
+  Replaces the opaque spinner with live counts, which matters most on long
+  Lustre scans. Must stay inside the `perf` gate: relaxed atomics, no
+  per-entry locking. They become the v2.0.0 library's progress events and the
+  TUI's status bar.
+
+### Memory in batch jobs
+
+- **`--memory-limit auto`**: reads the cgroup memory limit (v1 and v2) and uses
+  90% of it. Slurm enforces job memory with cgroups, so this is the right
+  default inside a job, not just in containers. Without the flag, rudu warns
+  when a cgroup limit is set and no `--memory-limit` was given.
+- ~~**Adaptive concurrency under memory pressure**~~ *(dropped during
+  implementation)*: capping in-flight `lstat` work above 80% of the limit
+  would not lower peak memory. Memory grows with the number of entries the
+  single-threaded walk has listed, and each `lstat` result is kept until the
+  end; how many run at once changes how fast the scan gets there, not how
+  much it holds. The existing steps stay: shed the cache and optional work at
+  95%, stop with partial results at 100%.
+
+### Network filesystems
+
+- **Configurable retries**: `--retries N` and `--retry-delay MS` for the
+  transient-`lstat` retry added in 1.8.0 (today fixed at 3 × 50/100/200 ms),
+  settable in `~/.rudu.toml`. Extend it to directory listings that fail with
+  the same transient errors.
+- **`--count-only`**: inode counts per directory from `readdir` alone,
+  using `d_type` as `rudu rm` already does, with no per-file `stat`. On Lustre
+  a file `stat` asks the storage servers for its size; skipping it makes inode
+  hunts (NCI enforces inode quotas) much faster. Sizes are then not reported.
+  This replaces the planned `--stat-only`, which assumed rudu read blocks; it
+  never did. *(Per-owner counts were dropped during implementation: an
+  owner needs the `stat` this mode avoids.)*
+
+### Comparing scans over time
+
+- **`rudu diff OLD.json NEW.json`** (or `--compare OLD.json` on a scan): what
+  grew, shrank, appeared or vanished, by directory and by owner. Works on
+  Lustre and across nodes, and fits cron or a weekly batch job. This replaces
+  `--watch`, which could not see in-place file growth (the cache's blind spot)
+  and cannot use inotify on Lustre or NFS for changes made on other nodes.
+
+### Content analysis (opt-in)
+
+- **`rudu dupes PATH...`**: duplicate files. Groups by size from a normal
+  metadata scan, then hashes only files that share a size (first and last
+  blocks first, full hash only on a match). Reads data, so it is its own
+  command with its own thread cap and a dry-run estimate of bytes to read.
+- **File-type breakdown** in the summary and `--report`, by extension: no
+  reads. Replaces magic-number detection, which would open every file.
+
+### Deprecations for v2.0.0
+
+Every flag that v2.0.0 changes prints a warning from v1.9.0 on, naming the
+replacement (see v2.0.0 below). The compatibility policy requires at least one
+minor release of warning.
+
+**New dependencies:** a hash (`xxhash-rust` or `blake3`) for `rudu dupes`.
 
 ---
 
-## v1.10.0 — Analysis & Advanced Memory
+## v2.0.0 — Library & Clean CLI
 
-*Theme: answer "what is taking up space and can I recover any of it?" without leaving rudu.*
+*Theme: a stable library for other tools to build on, and a command line
+cleaned of its historical quirks.*
 
-**Compression & duplicate analysis**
-- `--analyze-compression` — estimates compressibility per file using magic-number type detection; reports potential savings in terminal and JSON output
-- Duplicate detection: files with identical size + partial hash are flagged in a `duplicates` block in JSON output
-- File type distribution summary (text, source, binary, media, archives)
+### Library
 
-**Advanced memory management**
-- Container-aware limits: reads `cgroup` memory limits on Linux so `--memory-limit` defaults sensibly inside Docker/Kubernetes
-- NUMA-aware thread pool: pins worker threads to local NUMA nodes when available
-- Dynamic thread scaling: sheds threads when memory pressure rises above 80% of limit. (Today, `--memory-limit` disables caching at 95% and stops at 100%, but the thread count is fixed at startup.)
+- **Workspace split**: `rudu-core` (library) and the existing `rudu-hpc`
+  package for the binary, still installing the `rudu` command. Check
+  crates.io name availability before committing to `rudu-core`.
+- **Decouple scanning from the CLI.** Today `scan_files_and_dirs` takes clap's
+  `Args`, and the scan prints cache statistics and warnings with `eprintln!`.
+  The library gets a `Scanner` builder (root, excludes, threads, cache,
+  memory limit), reports through a progress/event callback (the 1.9.0
+  counters), and returns typed errors. No library code writes to stderr.
+- **Stable types**: `Scanner`, `ScanResult` (entries, totals, `partial`,
+  `ScanErrors`), `Entry`, `Filters`, and the CSV/JSON row. Semver-guaranteed
+  from 2.0.
+- Documentation and examples for embedding: a report generator, a quota
+  checker.
+- **Integration point for extensions is the JSON output and the library**, not
+  plugins (see below). JSON schema stays versioned; a v2 schema only if the
+  breaking changes require it.
+
+### CLI breaking changes (warned in v1.9.0)
+
+Candidates, each to be confirmed when the deprecation lands:
+
+- `--exclude` takes one value per flag. Today it takes several, so
+  `--exclude x /data` swallows the path.
+- `--show-files true|false` becomes `--no-files`.
+- `--output FILE` without `--format` stops meaning CSV; the format follows
+  the file extension or `--format`.
+- Hidden experimental flags (`--threads-strategy`,
+  `--memory-check-interval-ms`) are removed or made public.
+- A migration guide ships with the release.
+
+### Platforms
+
+- **Linux and macOS are the supported platforms**, as now. Native Windows is
+  not planned: `lstat`, `openat`/`unlinkat` (which `rudu rm`'s safety rests
+  on), UIDs, `statfs` and signals are all Unix-specific. WSL works.
+- A minimum supported Rust version (MSRV), tested in CI.
 
 ---
 
-## v1.11.0 — Network Filesystems & Watch Mode
+## v2.1.0 — Interactive TUI
 
-*Theme: extend rudu to filesystems that are slow, remote, or changing.*
+*Theme: explore a large tree from a single scan, instead of re-running rudu
+with different `--depth` and filters.* Deferred from v1.9.0 so that it is
+built on the v2.0.0 library: it drives the `Scanner` and its progress
+events like any other consumer, instead of reaching into the CLI's internals,
+and it is the first real test of that API.
 
-**Network filesystem support**
-- Configurable I/O timeout and retry count for NFS/SMB mounts
-- Metadata-only mode (`--stat-only`) that skips block reads on remote filesystems, trading accuracy for speed
-- Per-mount-point thread limits to avoid saturating remote servers
+### Foundations
 
-**Watch mode**
-- `--watch` polls the scanned directory at a configurable interval and re-renders the output when sizes change
-- Works in both terminal table and TUI modes
-- Integrates with the existing cache so only modified subtrees are rescanned on each tick
+- **Tree index**: a parent → children index over the entries a scan returns,
+  like the cache's `children_index`. Part of the `rudu-core` API, since
+  anything that walks results by directory needs it.
+- Scan progress comes from the v1.9.0 counters, through the library's event
+  callback.
 
-**Plugin system (preview)**
-- Stable `rudu_plugin` crate with a trait for custom output formatters and analysis passes
-- Plugins loaded as shared libraries via `--plugin path/to/plugin.so`
-- API is marked `#[unstable]` — breaking changes allowed until v2.0.0 stabilises it
+### The TUI
+
+- `--interactive` opens a full-screen view built on `ratatui` + `crossterm`
+  after (or while) the scan runs.
+- Navigation: arrows to move, Enter to descend, Backspace to go up, `q` to quit.
+- Sort by size, name, access age or modification time; toggle owner, inode,
+  access and modified columns (all already in every scan result since 1.8.0).
+- Live display filters: `--min-size`/`--max-size`, `--older-than`,
+  `--modified-before`/`--modified-since`, reusing the library's `Filters` so
+  the TUI and the CLI can never disagree.
+- `/` searches by path fragment; `x` hides a directory from the view.
+- `e` exports the current view to CSV or JSON through the shared row
+  conversion, the same rows the CLI writes.
+- Status bar: scan progress, memory, cache hits, and the `partial` / errors
+  state from 1.8.0.
+
+### Decisions
+
+- **Hiding is a display filter.** `x` and the live filters hide rows; parent
+  totals do not change, exactly like the CLI's display filters. `--exclude`
+  (which prunes the walk) stays a scan-time option: changing it re-scans.
+- **No deletion from the TUI.** `rudu rm` stays a command line you can read
+  before running it. The TUI can *copy* an `rm` command line for the selection.
+- **Terminal restore is mandatory**: on quit, panic (panic hook), and
+  `SIGTERM` (batch walltime). Ctrl+C in raw mode arrives as a key and quits.
+- **Feature `tui`, on by default**, and included in the release binaries
+  (crossterm builds statically on musl). `--no-default-features` drops it. The
+  release job records the binary-size difference.
+- `interactive = true` is allowed in `~/.rudu.toml`.
+- Tested with ratatui's `TestBackend`: key handling and rendering without a
+  terminal.
+
+**New dependencies:** `ratatui`, `crossterm` (feature `tui`).
 
 ---
 
-## v2.0.0 — Library Mode & Stable API
+## Under consideration (after v2.1.0)
 
-*Theme: rudu graduates from a CLI tool to a reusable component.*
+Not scheduled; revisit when there is demand.
 
-**Breaking changes**
-- CLI flag renames and removals accumulated since v1.5.0 land here (a migration guide will be published alongside the release)
-- Minimum supported Rust edition bumped
+- **Cloud object storage sources** (`--source s3://…`, `gs://…`) for reports.
+  The SDKs bring an async runtime and many dependencies, so this would be a
+  separate optional binary or crate, never in the default build.
+- **Compressibility estimates**: would read file contents. If ever, as a
+  sampling option of `rudu dupes`-style opt-in analysis.
 
-**Library crate**
-- Starting point: `src/lib.rs` already exposes every module as `use rudu::…`, but with no stability guarantees
-- `rudu` is split into `rudu-cli` (the binary) and `rudu-lib` (the library crate, published separately)
-- `rudu-lib` exposes a stable public API: `Scanner`, `ScanResult`, `FilterSet`, `OutputRenderer`
-- Full documentation and examples for embedding rudu in other tools
+---
 
-**Plugin API stabilisation**
-- The `rudu_plugin` trait from v1.11.0 is stabilised and semver-guaranteed from v2.0.0 onward
+## What changed in this revision
 
-**Platform parity**
-- Windows promoted to first-class: RSS monitoring, block-size calculation, and owner lookup all implemented natively (no WSL requirement)
-- WASM target: `rudu-lib` compiles to `wasm32-unknown-unknown` for use in browser-based filesystem tools
-
-**Cloud storage (experimental)**
-- `--source s3://bucket/prefix` and `--source gs://bucket/prefix` list object sizes from S3 and GCS without downloading data; requires optional `rudu-cloud` feature flag
-- Builds on the `--source` flag from v1.6.0 reports, which today accepts only local directories: `parse_source` must recognise a URL scheme before trying the `LABEL=PATH` form, so a cloud source can sit in the same stocktake as `/g/data` projects
+| Former plan | Now | Why |
+|---|---|---|
+| v1.9.0 Interactive TUI | v2.1.0 | Built on the v2.0.0 library instead of CLI internals; HPC operations ship first |
+| v1.10.0 HPC operations | v1.9.0 | Moved up with the TUI deferred |
+| v1.10.0 magic-number file types | Extension-based breakdown | Magic numbers mean opening every file |
+| v1.10.0 `--analyze-compression` | Under consideration | Reads all data; not a metadata tool's job |
+| v1.10.0 duplicate detection in scans | `rudu dupes` command | Reads data, so must be explicit and separate |
+| v1.10.0 cgroup limits (for containers) | `--memory-limit auto` | Slurm jobs are cgroups too: the main use |
+| v1.10.0 dynamic thread scaling | Dropped (was: semaphore on in-flight work) | The rayon pool can't be resized, and concurrency doesn't drive peak memory |
+| v1.10.0 NUMA pinning | Dropped | Scans wait on metadata servers, not memory bandwidth |
+| v1.11.0 configurable timeouts/retries | v1.9.0 `--retries` | Builds on the fixed retry shipped in 1.8.0 |
+| v1.11.0 `--stat-only` | v1.9.0 `--count-only` | rudu never reads blocks; the cost on Lustre is the `stat` |
+| v1.11.0 per-mount thread limits | Dropped | Network filesystems are capped at 8 threads since 1.6.0 |
+| v1.11.0 `--watch` | v1.9.0 `rudu diff` | Polling can't see in-place growth; inotify doesn't work across Lustre/NFS nodes |
+| v1.11.0 `.so` plugins | Dropped; JSON + library instead | Static musl binaries can't `dlopen`; Rust has no stable ABI |
+| v2.0.0 `rudu-lib` | `rudu-core` + decoupled `Scanner` | The real work is separating the scan from clap `Args` and stderr |
+| v2.0.0 native Windows | Not planned | The Unix-only syscalls are the safety model, not a detail |
+| v2.0.0 WASM target | Dropped | `wasm32-unknown-unknown` has no filesystem to scan |
+| v2.0.0 cloud sources | Under consideration | Dependency weight; separate build if ever |
 
 ---
 
@@ -163,19 +319,19 @@ Every planned item shipped; see `CHANGELOG.md`.
 | Version | New dependencies |
 |---------|-----------------|
 | v1.5.0 | none (`chrono` was already a dependency) |
-| v1.6.0 | `proptest` (dev) — added |
+| v1.6.0 | `proptest` (dev) |
 | v1.7.0 | none |
-| v1.8.0 | `toml` — added |
-| v1.9.0 | `ratatui`, `crossterm` (feature-gated) |
-| v1.10.0 | `sha2`, `flate2` |
-| v1.11.0 | `notify` (watch mode) |
-| v2.0.0 | `rudu-lib` split; optional `aws-sdk-s3`, `google-cloud-storage` |
+| v1.8.0 | `toml` |
+| v1.9.0 | a hash crate for `rudu dupes` |
+| v2.0.0 | none planned; workspace split |
+| v2.1.0 | `ratatui`, `crossterm` (feature `tui`, default on) |
 
 ---
 
 ## Compatibility Policy
 
 - **Patch releases** (v1.x.y): backwards-compatible bug fixes only.
-- **Minor releases** (v1.x.0): new features; all v1.4.x CLI options remain valid through v1.x, and options added since keep their meaning. That covers `--profile` (performance timing, since v1.3.0) and `--older-than` (access age, since v1.5.0), which is why planned features use new flag names.
-- **v2.0.0**: breaking changes are permitted. A migration guide and a deprecation period of at least one minor release will precede any removal.
-- **Cache files**: on-disk cache format is stable within a major version. v2.0.0 will ship a cache migration path.
+- **Minor releases** (v1.x.0): new features; all v1.4.x CLI options remain valid through v1.x, and options added since keep their meaning. That covers `--profile` (performance timing, since v1.3.0) and `--older-than` (access age, since v1.5.0), which is why new features use new flag names.
+- **Output formats**: CSV columns are only ever appended and JSON fields only added within a `schema_version`; ignore fields you don't recognise.
+- **v2.0.0**: breaking changes are permitted. Each is preceded by a deprecation warning for at least one minor release (v1.9.0), and a migration guide ships with the release.
+- **Cache files**: tied to the exact rudu version that wrote them. Any upgrade discards old caches and rescans once, so cache format changes never need a migration.

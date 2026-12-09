@@ -5,6 +5,108 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Theme: HPC operations (see `ROADMAP.md`, v1.9.0).
+
+### Features
+
+#### `rudu diff` and `--compare`: what changed between two scans
+- `rudu diff OLD.json NEW.json` compares two `--format json` scans: each path
+  in either is `new`, `gone`, `grew` or `shrank`, largest change first, with
+  the root's total and, when both scans list files with owners, the change
+  per owner. `--limit N` (default 50, `0` all), `--min-change SIZE`,
+  `--depth N`, `--format table|csv|json`, `--output`.
+- `--compare OLD.json` on a scan compares the fresh scan instead of listing
+  it. The baseline is read before scanning, so a bad path fails at once.
+- Paths are matched relative to each scan's root. Rows below either scan's
+  `--depth`, or files when either hid them, are not compared rather than
+  shown as gone; other display filters earn a warning. Two `--count-only`
+  scans compare inode counts.
+- Replaces the planned `--watch`: inotify cannot see writes from other
+  Lustre/NFS nodes, and the cache cannot see in-place growth.
+
+#### `rudu dupes`: duplicate files
+- Groups by size from a metadata walk, compares the first and last 4 KiB of
+  files sharing a size, and hashes (XXH3-128) only files that still match.
+  Hard links are one file; empty files are ignored. Reports only.
+- `--estimate` reports the most that would be read without opening anything.
+  `--min-size`, `--exclude`, `--limit`, `--format`, `--output`, `--threads`
+  (default 4 on network filesystems, up to 8 locally).
+- Opens files with `O_NOATIME` on Linux where permitted, so a duplicate
+  search does not reset the access times purge policies rely on.
+- New dependency: `xxhash-rust` (pure Rust; release binaries stay static).
+
+#### `--count-only`: inode counts without a `stat` per file
+- Counts each directory's inodes (itself plus everything beneath, as
+  `du --inodes`) from directory listings and `d_type` alone. About 7× faster
+  than a full scan on a local 200k-file tree; on Lustre it also spares a
+  storage-server round trip per file.
+- Directories only; sizes, owners and times are unavailable, and the flags
+  needing them are refused. `--sort size` sorts by count. No cache. Hard links
+  count once per link. JSON gains `scan_info.count_only` and
+  `summary.total_inodes`; size fields are `null` in these documents only.
+- Replaces the planned `--stat-only` (rudu never read file blocks; the cost on
+  Lustre is the `stat`). Per-owner counts were dropped from the plan: an
+  owner needs a `stat`.
+
+#### `--memory-limit auto`
+- Uses 90% of the cgroup memory limit (v1 or v2, smallest on the path to the
+  root, so a Slurm task cgroup under a limited job cgroup works). Slurm, PBS
+  with cgroups, and containers enforce memory this way. Says what it chose,
+  and applies no limit when there is none.
+- Without `--memory-limit`, a cgroup limit below physical RAM earns a one-line
+  note on stderr.
+
+#### Configurable retries, now for directory listings too
+- `--retries N` (0–10, default 3) and `--retry-delay MS` (default 50,
+  doubling) for the transient-error retry added in 1.8.0, settable in
+  `~/.rudu.toml`.
+- A directory listing that fails transiently (`ETIMEDOUT`, `ESTALE`, `EINTR`,
+  `EAGAIN`) is now retried after the walk, resuming without counting what the
+  failed attempt already listed. JSON: `summary.errors.read_dir_retries`.
+
+#### Space by file type: `--types`, and in every report
+- `--types` prints the 15 largest file types by extension (compressed
+  tarballs kept whole, `tar.gz`) and their share of the bytes to stderr, and
+  fills `summary.types` in JSON. Name-based only: nothing is opened. Hard
+  links count once.
+- `--report` pages gain a "By file type" section (20 types, all sources).
+
+#### Live scan progress
+- The spinner shows entries found while listing, then entries read out of the
+  total, from counters the scan publishes (`rudu::progress`). Kept off the hot
+  path: the walk publishes every 1024 entries and each `lstat` worker counts
+  locally, so threads never contend per entry.
+
+### Fixes
+- **`--show-inodes` after a cache written without it showed 0 for every
+  cache-hit directory** (known issue since 1.7.0). Inode counts are now always
+  counted and cached. To keep that free, direct-child counting batches runs
+  of siblings instead of hashing and allocating a key per entry.
+
+### Deprecations (removed or changed in 2.0.0)
+Each prints a one-line warning naming the replacement; nothing changes
+behaviour yet:
+- `--exclude a b` (several values after one flag): repeat the flag instead.
+- `--show-files true|false`: use the new `--no-files`.
+- `--output FILE` without `--format`: 2.0.0 picks the format from the
+  extension; add `--format csv` to keep CSV. Not warned for `.csv` files.
+- The hidden `--threads-strategy` and `--memory-check-interval-ms`.
+
+### Changed
+- Man pages `rudu-diff.1` and `rudu-dupes.1` are generated and attached to
+  releases (the release job now copies `man/*.1`).
+- Library: `Args::memory_limit` is now `Option<cli::MemoryLimit>`
+  (`Mb(n)` or `Auto`); `CsvEntry::size_bytes`/`size_human` and
+  `ScanTotals::total_bytes` are `Option`s (serialised identically except
+  under `--count-only`).
+
+### Performance
+- `scripts/perf_check.py` vs 1.8.0 (two runs, 50k-entry tree): scan +1.1% and
+  +2.0%, JSON within 3% of CSV. Counting inodes on every scan cost +8.9%
+  before the sibling batching above.
+
 ## [1.8.0] - 2026-12-09
 
 ### Features
