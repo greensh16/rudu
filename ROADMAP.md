@@ -1,6 +1,6 @@
 # rudu Roadmap — v1.8.0 → v2.1.0
 
-Current release: **v1.8.0**
+Current release: **v1.9.0**
 
 rudu is a `du` for shared HPC storage: metadata-only scans that are gentle on
 Lustre and NFS, numbers that match `du`, and static binaries that run on old
@@ -109,8 +109,8 @@ limits. Combines the useful parts of the former v1.10.0 and v1.11.0; the
 Interactive TUI, previously planned here, moved to
 [v2.1.0](#v210--interactive-tui).*
 
-**Status: implemented, not yet released** (see `CHANGELOG.md`,
-"Unreleased"). Two items changed during implementation; both are marked
+**Status: released in v1.9.0** (see `CHANGELOG.md`,
+"1.9.0"). Two items changed during implementation; both are marked
 below.
 
 ### Fixes and groundwork

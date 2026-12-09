@@ -28,7 +28,7 @@ warnings) goes to stderr, so stdout is always valid JSON.
 {
   "scan_info": {
     "schema_version": 1,
-    "rudu_version": "1.8.0",
+    "rudu_version": "1.9.0",
     "root": "/scratch/ab12/cold",
     "generated": "2026-10-03T06:59:39+00:00",
     "generated_unix": 1791010779,
